@@ -1,0 +1,5 @@
+# Git hooks are shell scripts. They must keep Unix line endings, or they fail to run
+# on a Windows clone that converts line endings.
+.githooks/* text eol=lf
+# The same for the Claude Code hook scripts, which run on Linux in cloud sessions.
+.claude/hooks/*.sh text eol=lf

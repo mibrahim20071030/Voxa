@@ -1,0 +1,41 @@
+name: tests
+
+# Runs the same checks as the pre-commit hook and the Claude Code Stop hook (tools/checks.py),
+# with --ci: every file gets the secret scan, and acceptance tests must be approved.
+# This job is the backstop for every PR, whether it came from your terminal or a cloud session.
+# Require it by name ("checks") in the ruleset on main, and never put it behind a condition:
+# a skipped job counts as passed.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    # Pinned so a new runner image cannot change the result on its own. Bump by hand.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # PLACEHOLDER (Python): use the same Python version as your local .venv.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      # GitHub has none of your secrets, databases or local data files. A test that
+      # needs one must skip itself here.
+      - name: Checks (secrets, acceptance approval, lint, tests)
+        run: python tools/checks.py --ci

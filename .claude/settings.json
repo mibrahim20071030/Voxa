@@ -1,0 +1,55 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git clean *)",
+      "Bash(git restore *)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Bash(*approve_tests*)",
+      "Bash(*acceptance_hash*)",
+      "Bash(*acceptance/.approved*)",
+      "Bash(*acceptance\\.approved*)",
+      "Bash(*acceptance\\\\.approved*)",
+      "Edit(**/acceptance/.approved)",
+      "Write(**/acceptance/.approved)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-start.sh\"",
+            "timeout": 300,
+            "statusMessage": "Preparing the project (git hooks, cloud .venv)..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.sh\" tools/review_gate.py",
+            "timeout": 300,
+            "statusMessage": "Running the checks and the review gate..."
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.sh\" tools/progress_gate.py",
+            "timeout": 30,
+            "statusMessage": "Checking the progress log..."
+          }
+        ]
+      }
+    ]
+  }
+}

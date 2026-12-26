@@ -1,0 +1,28 @@
+# Secrets. List variable names (no values) in env.example, which Claude may read;
+# Claude Code's deny rules block it from reading .env and .env.*.
+.env
+.env.*
+.aws/
+
+# Claude Code local state (settings.json is shared; these are per machine)
+.claude/settings.local.json
+.claude/review_state.json
+.claude/cloud-prompt.txt
+
+# Layer walkthrough PDFs: rebuilt from the Markdown in docs/walkthroughs/ with tools/make_pdf.py
+docs/walkthroughs/pdf/
+
+# Operating system clutter
+.DS_Store
+Thumbs.db
+
+# PLACEHOLDER (Python)
+.ruff_cache/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# PLACEHOLDER: generated outputs and local data that must stay out of git
+# runs/
+# data/

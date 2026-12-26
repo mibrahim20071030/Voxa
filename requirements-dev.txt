@@ -1,0 +1,6 @@
+# Tools for the checks and the layer walkthroughs, not needed by the project itself.
+# Installed locally by the setup-project skill, in cloud sessions by .claude/hooks/session-start.sh,
+# and in CI by .github/workflows/tests.yml. Pinned so a new release cannot fail a check on its own.
+ruff==0.17.0
+pytest==9.2.0
+markdown-pdf==1.15

@@ -1,0 +1,2 @@
+# PLACEHOLDER (Python): the project's own packages, one per line, the same ones installed in your
+# local .venv. The checks' tools (ruff, pytest, the PDF maker) are in requirements-dev.txt.
