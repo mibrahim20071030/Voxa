@@ -1,4 +1,4 @@
-# Project brief: Windows voice dictation app
+# Project brief: Voxa, a Windows voice dictation app
 
 ## What and why
 A Windows app that types what I say into whatever text box I'm in, turns rambling into clear prompts and writes things for me. I'm building it for my own daily use, mostly in the Claude Code terminal, with a public release later, and as an AI engineering portfolio project.
@@ -31,7 +31,7 @@ A Windows app that types what I say into whatever text box I'm in, turns ramblin
 - Hardware: HP OMEN 16 Slim, RTX 5060 with 8 GB of VRAM.
 - Speed matters most for dictation, without losing accuracy.
 - English first. Roman Urdu comes later.
-- Not decided: speech model, local language model, libraries, design and name.
+- Not decided: speech model, local language model, libraries and design.
 
 ## What I learned and still want to learn
 **Covered:** digital audio, speech recognition, GPU inference, voice activity detection, instant-feeling transcription, threads and queues, Windows input, word error rate and latency percentiles, and language models.
