@@ -1,6 +1,6 @@
 # Review instructions
 
-PLACEHOLDER: failure in this project means [the worst thing a bug can cause here, for example "a paid API is called in a loop" or "wrong answers are shown with confidence"]. That is always Important.
+Failure in this project means the user's words are lost, changed in meaning or pasted into the wrong window, or their voice audio leaves the laptop. That is always Important. Sending text to a cloud model is expected when the user has chosen one; sending text to the cloud when they chose a local model is a failure.
 
 - A claim about behavior needs a file and a line as evidence.
 - If a bug is part of a pattern, say so, so every case gets fixed.

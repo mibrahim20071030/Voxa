@@ -25,7 +25,7 @@ Rules:
 - Do not edit `CLAUDE.md`, `BRIEF.md`, `progress.md`, `tests/acceptance/`, shared settings files, or anything under `.claude/`, `.githooks/`, `.github/` or `tools/`.
 - Match the style of the existing tests.
 
-Environment: PLACEHOLDER (operating system, shell, where the code lives, the path of the virtual environment's Python, the folder to run commands from).
+Environment: Windows 11. Run commands from the repo root, in Git Bash (the Bash tool) or Windows PowerShell 5.1 (no `&&`). The virtual environment's Python is `.venv/Scripts/python.exe` (3.13). The repo's full path contains a space, so quote it whenever you use it. Where the project's code lives is set by layer 1's plan; follow the paths in your prompt.
 
 Your tests may fail or not import until the builders finish. That is expected. Before reporting, run the lint on your files and a collection-only run of the tests; if collection fails only because the new module does not exist yet, say so.
 

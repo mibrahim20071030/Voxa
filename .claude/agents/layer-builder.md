@@ -26,7 +26,7 @@ Rules:
 - Do not install packages. If one is missing, report it.
 - Match the style of the existing code: small functions, the same naming, the same comment density.
 
-Environment: PLACEHOLDER (operating system, shell, where the code lives, the path of the virtual environment's Python, the folder to run commands from).
+Environment: Windows 11. Run commands from the repo root, in Git Bash (the Bash tool) or Windows PowerShell 5.1 (no `&&`). The virtual environment's Python is `.venv/Scripts/python.exe` (3.13). The repo's full path contains a space, so quote it whenever you use it. Where the project's code lives is set by layer 1's plan; follow the paths in your prompt.
 
 Run only your own done test and the lint on your own files; the lead runs the full checks. Tests written by the test writer may not exist yet or may fail for pieces that are not yours.
 

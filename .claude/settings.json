@@ -17,7 +17,10 @@
       "Bash(*acceptance\\.approved*)",
       "Bash(*acceptance\\\\.approved*)",
       "Edit(**/acceptance/.approved)",
-      "Write(**/acceptance/.approved)"
+      "Write(**/acceptance/.approved)",
+      "Read(~/.aws/**)",
+      "Read(~/.ssh/**)"
+
     ]
   },
   "hooks": {
