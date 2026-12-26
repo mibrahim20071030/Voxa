@@ -1,4 +1,4 @@
-# PLACEHOLDER: project name
+# Voxa
 
 The project brief (what we are building, why, what done looks like, decisions already made, and what the human wants to learn) is in `BRIEF.md`:
 

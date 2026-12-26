@@ -16,12 +16,36 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 
 ## Your checklist
 
-- [ ] Run `/setup-project`.
+- [x] Run `/setup-project`.
+- [ ] Confirm or change the failure sentence in `REVIEW.md`.
+- [ ] Type `/ship` to open the `setup` PR, check that CI passes, and merge it.
+- [ ] After that first CI run, add the `main` ruleset on GitHub.
 
 ## What is left
+
+- Outline all the layers, then plan layer 1 in detail.
+- Layer 1's plan fills the remaining placeholders: the `verify` skill, `CODE_DIR` and the lint and test commands in `tools/checks.py`, `ruff.toml`, `pytest.ini`, `requirements.txt` and `tests/test_placeholder.py`.
 
 ## Log
 
 <!-- Newest entry first. Each entry starts with a heading in this form, which the progress hook looks for:
 ## YYYY-MM-DD — Session N: short title
 -->
+
+## 2026-12-26 — Session 1: project setup
+
+**Done**
+- Cloned the repo from the template and added the real brief.
+- Created `.venv` and installed `requirements-dev.txt`.
+- Filled the placeholders that the brief or this machine could answer, and added `env.example` with the three optional cloud key names.
+
+**Decisions**
+- Python 3.13, because it is the default `python` on this machine. CI was set to 3.14, so it now uses 3.13 too: the same version in both places means a check cannot pass in one and fail in the other because of Python.
+- `.gitignore` covers voice recordings, downloaded models, benchmark runs, logs and app builds, because the repo is public and models are large.
+- The title is "Voxa", after the repo. The brief says the name is not decided, so this can change.
+
+**Problems**
+- None.
+
+**Open**
+- The failure sentence in `REVIEW.md` is Claude's proposal and needs confirming.

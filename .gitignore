@@ -16,13 +16,23 @@ docs/walkthroughs/pdf/
 .DS_Store
 Thumbs.db
 
-# PLACEHOLDER (Python)
+# Python
 .ruff_cache/
 .venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 
-# PLACEHOLDER: generated outputs and local data that must stay out of git
-# runs/
-# data/
+# Generated outputs and local data. The leading slash means "only at the repo root", so a
+# code folder with the same name deeper in the project is still committed.
+# Voice recordings are private and this repo is public.
+/recordings/
+/data/
+# Downloaded speech and language models
+/models/
+# Benchmark results and logs
+/runs/
+/logs/
+# App and installer builds
+/build/
+/dist/

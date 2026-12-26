@@ -5,7 +5,7 @@
 
 root="$(git rev-parse --show-toplevel)"
 
-# PLACEHOLDER (Python): where the project's Python lives. Windows venv first, then macOS/Linux.
+# Where the project's Python lives. Windows venv first, then macOS/Linux.
 # If the venv is in a subfolder, change both paths, for example "$root/<subfolder>/.venv/...".
 python="$root/.venv/Scripts/python.exe"
 [ -x "$python" ] || python="$root/.venv/bin/python"
