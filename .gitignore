@@ -28,6 +28,15 @@ __pycache__/
 # Voice recordings are private and this repo is public.
 /recordings/
 /data/
+# Audio files anywhere in the repo (tools/checks.py blocks them too)
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.ogg
+*.opus
+*.aac
+*.wma
 # Downloaded speech and language models
 /models/
 # Benchmark results and logs

@@ -46,7 +46,8 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - Voice audio never leaves the laptop. Text may go to a cloud model when the human picks one; with a local model, nothing is sent. `REVIEW.md` says this, so code review checks for it.
 
 **Problems**
-- None.
+- The code review found that the secret scan did not know Claude, Gemini or DeepSeek keys, so a real key could have been committed with every check passing. The scan only had patterns for AWS, Postgres and private keys. Fixed by adding patterns for the three providers and blocking any filled-in value for their key names.
+- The review also found that voice recordings were ignored only in two folders at the repo root, so a clip saved elsewhere could have been committed. Fixed by ignoring audio files everywhere and making the scan block them. `tests/test_checks.py` covers both fixes.
 
 **Open**
 - The layer outline is not started.

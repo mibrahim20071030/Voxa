@@ -32,10 +32,13 @@ ACCEPTANCE_DIR = CODE_DIR / "tests" / "acceptance"
 APPROVAL_FILE = ACCEPTANCE_DIR / ".approved"
 
 # Files that must never be committed, whatever .gitignore says.
-# PLACEHOLDER: add project-specific kinds here, for example |.*\.pdf for copyrighted PDFs.
+# Audio is blocked because a recording of the user's voice is private and this repo is public.
+# To commit a computer-generated test clip, add its file name to ALLOWED_NAMES (and `git add -f` it).
 # The example env file is named env.example (no leading dot), because Claude Code's deny
 # rules block reading .env.* and a list of variable names is safe for Claude to read.
-FORBIDDEN_NAMES = re.compile(r"(^|/)(\.env(\..+)?|credentials|.*\.pem)$", re.IGNORECASE)
+FORBIDDEN_NAMES = re.compile(
+    r"(^|/)(\.env(\..+)?|credentials|.*\.pem|.*\.(wav|flac|mp3|m4a|ogg|opus|aac|wma))$", re.IGNORECASE
+)
 ALLOWED_NAMES: set[str] = set()
 MAX_FILE_BYTES = 1_000_000
 
@@ -49,6 +52,15 @@ SECRET_PATTERNS = {
         r"\b(?:PG_?PASSWORD|POSTGRES_PASSWORD)(?:=[\"']?[^\s\"'<>$%{]+|[ \t]*[=:][ \t]*[\"'][^\"'<>$%{]+[\"'])"
     ),
     "database URL with a password": re.compile(r"postgres(?:ql)?://[^\s:/@]+:[^\s@<>$%{]+@"),
+    "Anthropic API key": re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
+    "Google API key": re.compile(r"\bAIza[A-Za-z0-9_-]{35}"),
+    "DeepSeek API key": re.compile(r"\bsk-[A-Za-z0-9]{32,}"),
+    # Any filled-in value for these names, whatever the key looks like. The optional quote and
+    # bracket cover JSON ("NAME": "value") and os.environ["NAME"] = "value".
+    "model API key value": re.compile(
+        r"\b(?:ANTHROPIC|GEMINI|DEEPSEEK)_API_KEY"
+        r"(?:=[\"']?[^\s\"'<>$%{]+|[\"']?\]?[ \t]*[=:][ \t]*[\"'][^\"'<>$%{]+[\"'])"
+    ),
     "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 }
 
