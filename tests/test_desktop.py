@@ -203,6 +203,19 @@ def test_a_frozen_app_is_reported_so_the_old_clipboard_does_not_come_back_too_ea
 
 # Finding the highlighted text through UI Automation
 
+def test_an_app_that_was_just_opened_is_asked_again(monkeypatch):
+    monkeypatch.setattr(voxa.desktop, "READY_PAUSE_S", 0)
+    frame, answers = FakeControl(name="View"), []
+    automation = FocusOn(FakeControl(["old words"]))
+    automation.GetFocusedControl = lambda: answers.pop(0) if answers else automation.control
+    found = desktop(FakeScreen("chrome.exe"), automation)
+    answers += [frame, frame]
+    assert found.selection(window(1, "chrome.exe")) == "old words"
+    answers += [frame] * 100
+    with pytest.raises(VoxaError, match="in time"):
+        found.selection(window(1, "chrome.exe"))
+
+
 class TooSlow:
     def ask(self, question, limit_s):
         raise TimeoutError
