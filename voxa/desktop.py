@@ -10,6 +10,7 @@ from ctypes import wintypes
 from functools import lru_cache
 from pathlib import PureWindowsPath
 
+from voxa.selection import MAX_CHARS, copied_highlight, may_copy, read_selection, too_long
 from voxa.types import Target, VoxaError
 
 log = logging.getLogger(__name__)
@@ -24,6 +25,10 @@ APP_NAMES = {"winword.exe": "Word", VS_CODE: "VS Code",
 KEYS_RELEASED_S = 0.7  # how long to wait for the user to let go of the shortcut
 IN_FRONT_S = 0.5       # how long a window may take to come to the front
 FOCUS_CHECK_S = 0.25   # how long VS Code may take to say where its focus is
+SELECTION_S = 0.3      # how long finding the highlighted text may take
+VS_CODE_ANSWER_S = 0.15  # VS Code's part of that, so there is time left for a copy
+LATE_COPY_S = 2.0      # how long VS Code may take to copy and still get the user's clipboard put back
+RESTORE_TRIES = 3
 CLIPBOARD_TRIES, CLIPBOARD_PAUSE_S = 20, 0.025
 SNAPSHOT_S = 0.5       # an app may be slow to hand over what it copied
 
@@ -43,7 +48,8 @@ def is_terminal(process: str) -> bool:
 # Keys
 
 MASK_KEY = 0xE8  # assigned to nothing, so no app reacts to it
-_SHIFT, _CTRL, _ENTER, _V = 0xA0, 0xA2, 0x0D, 0x56
+_SHIFT, _CTRL, _ENTER, _C, _V = 0xA0, 0xA2, 0x0D, 0x43, 0x56
+_RIGHT_CTRL = 0xA3
 _MODIFIERS = (0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C)  # left and right Shift, Ctrl, Alt and Windows
 _EXTENDED_KEYS = {0xA3, 0xA5, 0x5B, 0x5C}
 _INPUT_KEYBOARD, _KEY_EXTENDED, _KEY_UP = 1, 0x1, 0x2
@@ -113,6 +119,8 @@ def user32():
         "RegisterClipboardFormatW": (wintypes.UINT, wintypes.LPCWSTR),
         "GetClipboardData": (wintypes.HANDLE, wintypes.UINT),
         "SetClipboardData": (wintypes.HANDLE, wintypes.UINT, wintypes.HANDLE),
+        "GetClipboardSequenceNumber": (wintypes.DWORD,),
+        "GetClipboardOwner": (wintypes.HWND,),
     })
     return library
 
@@ -310,11 +318,43 @@ def _focus_class_names(library, process_id: int) -> list[str]:
     return names
 
 
+TEXT_PARENTS = 5  # how far out to look when the focused control itself has no text
+
+
+def _highlighted(library, process_id: int) -> str | None:
+    """The highlighted text where the focus is. "" means nothing is highlighted, None that the app does not say."""
+    control = library.GetFocusedControl()
+    for _ in range(1 + TEXT_PARENTS):
+        if not control or control.ProcessId != process_id:
+            return None
+        if control.IsPassword:
+            return ""  # an answer, so that nobody tries another way
+        pattern = control.GetPattern(library.PatternId.TextPattern)
+        if pattern:
+            return _text_of(pattern.GetSelection())
+        control = control.GetParentControl()
+    return None
+
+
+def _text_of(ranges: Iterable) -> str:
+    """The text of all the highlighted pieces, but no more than it takes to see that it is too long."""
+    text = ""
+    for piece in ranges:
+        more = piece.GetText(MAX_CHARS + 1) or ""
+        text = f"{text}\n{more}" if text and more else text or more
+        if too_long(text):
+            break
+    return text
+
+
 class WindowsDesktop:
     def __init__(self, screen: Screen | None = None, automation: Automation | None = None,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, clipboard: "WindowsClipboard | None" = None,
+                 clock: Callable[[], float] = time.monotonic):
         self._screen, self._automation = screen or Screen(), automation or Automation()
-        self._sleep = sleep
+        self._sleep, self._clock = sleep, clock
+        self._clipboard = clipboard or WindowsClipboard()
+        self._copying = threading.Lock()  # held until the user's clipboard is back
 
     def warm_up(self) -> None:
         """Load UI Automation ahead of time. Call it after the QApplication exists, because both set the screen scaling."""
@@ -349,7 +389,83 @@ class WindowsDesktop:
         self._screen.send_keys((_ENTER, True), (_ENTER, False))
 
     def selection(self, target: Target) -> str | None:
-        return None  # layer 6
+        """Raises VoxaError when the highlighted text is too long to edit."""
+        too_late = self._clock() + SELECTION_S
+        process_id = self._screen.process_id(target.hwnd)
+        limit_s = VS_CODE_ANSWER_S if may_copy(target) else SELECTION_S
+        return read_selection(
+            target,
+            automation=lambda: self._automation.ask(lambda library: _highlighted(library, process_id), limit_s),
+            copy=lambda: self._copy_in_time(target, too_late))
+
+    def _copy_in_time(self, target: Target, too_late: float) -> str | None:
+        """Copy on another thread, which still puts the clipboard back when VS Code answers after the time is up."""
+        if not self._copying.acquire(blocking=False):  # the last copy is still being cleaned up
+            return None
+        answer: queue.SimpleQueue = queue.SimpleQueue()
+
+        def work() -> None:
+            text = None
+            try:
+                text = self._copy_highlight(target, too_late)
+            except Exception as error:  # noqa: BLE001
+                log.warning("Copying the highlighted text failed: %s", type(error).__name__)
+            finally:
+                self._copying.release()
+                answer.put(text)
+
+        threading.Thread(target=work, name="voxa-copy", daemon=True).start()
+        try:
+            return answer.get(timeout=max(0, too_late - self._clock()))
+        except queue.Empty:
+            return None
+
+    def _copy_highlight(self, target: Target, too_late: float) -> str | None:
+        if not self._wait_until(lambda: not self._held(), too_late - self._clock()):
+            return None
+        before = self._clipboard.snapshot()
+        number = self._clipboard.sequence()  # after the snapshot, because reading can make an app add its data
+        if not self._in_editor(target):
+            return None
+        # From here to the key press nothing may be slow, or the focus could have moved to a terminal.
+        if self._held() or self._clipboard.sequence() != number or self._clock() >= too_late:
+            return None
+
+        def copied() -> bool:
+            return self._clipboard.sequence() != number and self._copied_by(target)
+
+        try:
+            self._screen.send_keys((_CTRL, True), (_C, True), (_C, False), (_CTRL, False))
+            if not self._wait_until(copied, too_late - self._clock()):
+                return None
+            return copied_highlight(*self._clipboard.read_copy())
+        finally:
+            self._undo_copy(before, copied)
+
+    def _in_editor(self, target: Target) -> bool:
+        """The focus is still in the same VS Code window, and surely not in its terminal."""
+        now = self.foreground()
+        return now.hwnd == target.hwnd and may_copy(now)
+
+    def _copied_by(self, target: Target) -> bool:
+        owner = self._clipboard.owner()
+        return bool(owner) and self._screen.process_id(owner) == self._screen.process_id(target.hwnd)
+
+    def _undo_copy(self, before: object, copied: Callable[[], bool]) -> None:
+        """Put the user's clipboard back, also when VS Code copies late. What anyone else copied stays."""
+        def by_hand() -> bool:  # with Ctrl down, the next copy may be the user's own
+            return self._screen.key_is_down(_CTRL) or self._screen.key_is_down(_RIGHT_CTRL)
+
+        self._wait_until(lambda: copied() or by_hand(), LATE_COPY_S)
+        if not copied():
+            return
+        for tries_left in reversed(range(RESTORE_TRIES)):
+            try:
+                self._clipboard.restore(before)
+                return
+            except (OSError, VoxaError):
+                if not tries_left:
+                    raise
 
     def _bring_to_front(self, hwnd: int) -> bool:
         self._wait_for_release()
@@ -372,12 +488,12 @@ class WindowsDesktop:
 
     def _wait_for_release(self) -> None:
         """Wait until no Ctrl, Shift, Alt or Windows key is down, or Ctrl + V could become Windows + V."""
-        def held() -> list[int]:
-            return [key for key in _MODIFIERS if self._screen.key_is_down(key)]
-
-        if not self._wait_until(lambda: not held(), KEYS_RELEASED_S):
+        if not self._wait_until(lambda: not self._held(), KEYS_RELEASED_S):
             # Still held: release them for the user. The unassigned key keeps the Start menu closed.
-            self._screen.send_keys((MASK_KEY, True), (MASK_KEY, False), *((key, False) for key in held()))
+            self._screen.send_keys((MASK_KEY, True), (MASK_KEY, False), *((key, False) for key in self._held()))
+
+    def _held(self) -> list[int]:
+        return [key for key in _MODIFIERS if self._screen.key_is_down(key)]
 
     def _wait_until(self, done: Callable[[], bool], limit_s: float, step_s: float = 0.01) -> bool:
         for _ in range(round(limit_s / step_s)):
@@ -396,6 +512,7 @@ _HANDLE_FORMATS = {2, 3, 9, 14, 0x80, 0x81, 0x82, 0x83, 0x8E, *range(0x200, 0x40
 _APP_LINKS = {"DataObject", "Ole Private Data"}  # they point into the app that copied
 _NOT_FOR_MONITORS = "ExcludeClipboardContentFromMonitorProcessing"
 _NOT_IN_HISTORY = ("CanIncludeInClipboardHistory", "CanUploadToCloudClipboard")
+_CHROMIUM_DATA = "Chromium Web Custom MIME Data Format"  # what a page, or VS Code, adds for itself
 _NO = bytes(4)  # the number 0
 _MOVEABLE = 0x0002
 
@@ -435,9 +552,27 @@ class WindowsClipboard:
     def read_text(self) -> str | None:
         with _open_clipboard():
             data = _read_format(_CF_UNICODETEXT)
-        if data is None:
-            return None
-        return data[:len(data) // 2 * 2].decode("utf-16-le", "surrogatepass").split("\0", 1)[0]
+        return _decode(data)
+
+    def read_copy(self) -> tuple[str | None, bytes | None]:
+        """The text, and what a Chromium app such as VS Code noted next to it."""
+        with _open_clipboard():
+            data, custom = _read_format(_CF_UNICODETEXT), _read_format(_format_number(_CHROMIUM_DATA))
+        return _decode(data), custom
+
+    def sequence(self) -> int:
+        """A number that changes with every change to the clipboard."""
+        return user32().GetClipboardSequenceNumber()
+
+    def owner(self) -> int:
+        """The window that copied last, or 0. Voxa's own is gone right after it wrote, so that counts as 0."""
+        return user32().GetClipboardOwner() or 0
+
+
+def _decode(data: bytes | None) -> str | None:
+    if data is None:
+        return None
+    return data[:len(data) // 2 * 2].decode("utf-16-le", "surrogatepass").split("\0", 1)[0]
 
 
 @contextmanager
