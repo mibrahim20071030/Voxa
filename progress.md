@@ -4,11 +4,50 @@ The layer plan, the human's checklist, and one entry per working session, newest
 
 ## Layer plan
 
-Proposed by Claude in plan mode from `BRIEF.md` in the first planning session, and approved by the human before layer 1 is planned in detail. One line per layer: name, what it delivers, how done is checked, Parallel or Single (and why), status.
+Outline and decisions approved by the human on 2026-12-26.
+
+| # | Layer | What it delivers | How done is checked | Build | Status |
+|---|---|---|---|---|---|
+| 1 | Basic dictation | Left Ctrl + Windows starts and stops recording; speech becomes text on the laptop and pastes into the box the human started in. Starter speech model. | Dictating into Claude Code, VS Code, a browser and Word lands in each | Single: each step depends on the one before | Not started |
+| 2 | Speed and accuracy | Test set of the human's recordings, speech model comparison, silence trimming, model kept loaded | Table of word error rate and delay; the chosen model pastes within 1 s; one-minute dictations work | Parallel: scoring and model runners are separate | Not started |
+| 3 | The app | Window with settings and history, recording pill, automatic Enter option | Settings change and past dictations are found without a terminal | Parallel: window, pill and storage are separate | Not started |
+| 4 | Clean text | Ums removed, exact-words option, learned words, snippets, full file names from a chosen folder | Example sentences with known correct results, still within 1 s | Parallel: each feature is a separate text step | Not started |
+| 5 | Prompt and write modes | Prompt mode, and write mode on Left Ctrl + Shift + Alt, with Claude, Gemini, DeepSeek or a local model | Rambling examples scored on keeping the meaning; a test proves nothing is sent when a local model is chosen | Parallel: each model connection is separate | Not started |
+| 6 | Voice editing | Highlight text, say the change, and it is replaced | Edits work in the same four apps where text can be edited | Single: small, reuses layer 5 | Not started |
+| 7 | Installer | Installs like a normal Windows app and opens from its icon | Installs and works on a Windows account without Python or the project files | Single | Not started |
 
 ### How the layers fit together
 
-A short paragraph: what each layer hands to the next, and how they add up to the finished project.
+Layer 1 builds the full path from voice to pasted text. Layer 2 makes that path fast and accurate, and layer 3 puts an app around it. Layers 4 and 5 add steps between the transcript and the paste. Layer 6 uses layer 5's models on highlighted text, and layer 7 packages everything.
+
+### How this project is built
+
+The human chose to decide everything first and then build all the layers with subagents on Opus 5.6, instead of one layer at a time.
+
+1. Settle the decisions for every layer, then a contract that says how the layers connect.
+2. Test agents write the acceptance tests for each layer. The human approves them all together.
+3. Builder agents, as many as a layer needs, build on separate branches in separate copies of the repo. Layers 1 to 5 can run at the same time; layer 6 needs 1 and 5, and layer 7 needs the finished app.
+4. The lead agent joins the layers on an `integration` branch and runs all the checks. The human tries the real app, then ships it to `main`.
+
+### Decisions
+
+| Area | Decision | Why | Rejected |
+|---|---|---|---|
+| Cost | Local models by default; cloud models are optional with the user's own key, and tested with fake replies | Everything is free for now | Paid test calls |
+| App | Python 3.13 with PySide6 | The speech tools are in Python, so it stays one app | A separate web interface |
+| Speech model | Compare Cohere Transcribe 2.0 Nano, Parakeet 0.6B v2 and Qwen3-ASR 1.7B on the human's recordings. Parakeet is the starter | Public scores are close; his voice and microphone decide | Picking from public scores alone |
+| Language model | Qwen3.5-4B, compared with Gemma 4 E4B, run with llama.cpp inside the app | About 2.7 GB, so it fits next to the speech model in 8 GB | Qwen3.5-9B (about 5.7 GB); Ollama (a separate install for users) |
+| Shortcuts | Left Ctrl + Windows: dictate, or prompt when prompt mode is on. Left Ctrl + Shift + Alt: write, or edit when text is highlighted | Two shortcuts to remember | Left Ctrl + Windows + Alt for write (contains the dictation shortcut) |
+| Highlight unknown | If an app does not report highlighted text, use write mode. The pill shows "Write" or "Edit". Never send Ctrl+C to a terminal to find out, because it interrupts the running program | The human can see the mode | Guessing |
+| Pasting | Clipboard and Ctrl+V, then restore the clipboard | Faster than typing each letter | Typing characters |
+| Switched windows | Go back to the original window; if that fails, keep the text on the clipboard and say so | Words are never lost or pasted in the wrong place | Pasting wherever the cursor is |
+| Long recordings | Silero voice activity detection splits at pauses | Parakeet's tool handles about 20 to 30 s at a time | One long pass |
+| Privacy | History is text only, stored on the laptop; audio is never saved by the app. API keys go in Windows Credential Manager | Private | Saving audio; keys in a file |
+| Removing ums | Fixed rules | Instant, and cannot reword | A language model |
+| Learned words | Added by hand on the Dictionary page | Learning automatically would mean reading other apps | Automatic learning |
+| Model failure | Prompt mode pastes the plain transcript; write and edit modes show an error and paste nothing | Pasting a spoken request would not help | Failing silently |
+| Look | Full app window in the style of Wispr Flow with its own design (Home, Dictionary, Snippets, Models, Settings), and a small dark pill at the bottom center with a live wave | The human's choice | |
+| Installer | PyInstaller and Inno Setup, unsigned, with models downloaded on first launch | Smaller installer, free | A paid signing certificate |
 
 ### Layer N plan
 
@@ -18,12 +57,14 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 
 - [x] Run `/setup-project`.
 - [x] Confirm or change the failure sentence in `REVIEW.md`.
-- [ ] Type `/ship` to open the `setup` PR, check that CI passes, and merge it.
-- [ ] After that first CI run, add the `main` ruleset on GitHub.
+- [x] Open the `setup` PR, check that CI passes, and merge it.
+- [x] After that first CI run, add the `main` ruleset on GitHub.
+- [ ] Approve or change the app mockup.
+- [ ] Record the voice test clips (Claude provides the script and the recording tool).
 
 ## What is left
 
-- Outline all the layers, then plan layer 1 in detail.
+- App mockup, recording script, detailed plans and the contract for all the layers.
 - Layer 1's plan fills the remaining placeholders: the `verify` skill, `CODE_DIR` and the lint and test commands in `tools/checks.py`, `ruff.toml`, `pytest.ini`, `requirements.txt` and `tests/test_placeholder.py`.
 
 ## Log
@@ -45,9 +86,12 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - The project is named Voxa (the human confirmed it), and the brief now says so.
 - Voice audio never leaves the laptop. Text may go to a cloud model when the human picks one; with a local model, nothing is sent. `REVIEW.md` says this, so code review checks for it.
 
+- Outlined the 7 layers and settled the decisions for all of them (see the tables above).
+- Build all the layers with subagents after the decisions, instead of one at a time.
+
 **Problems**
 - The code review found that the secret scan did not know Claude, Gemini or DeepSeek keys, so a real key could have been committed with every check passing. The scan only had patterns for AWS, Postgres and private keys. Fixed by adding patterns for the three providers and blocking any filled-in value for their key names.
 - The review also found that voice recordings were ignored only in two folders at the repo root, so a clip saved elsewhere could have been committed. Fixed by ignoring audio files everywhere and making the scan block them. `tests/test_checks.py` covers both fixes.
 
 **Open**
-- The layer outline is not started.
+- The app mockup and the recording script.
