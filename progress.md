@@ -140,7 +140,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 20. Dark mode: typed text is black on black (found by the human). **Fix:** The text boxes had their color in a style sheet, which kept the old theme's color after a switch from light to dark. Now they take it from the window.
 
 **Pull request**
-- PR 2 holds all layers. GitHub's checks passed on their first run on Windows.
+- PR 2 holds all layers. GitHub's checks passed on their first run on Windows, and the human merged it.
 
 **Decisions**
 - The human approved the two fixes that change how Voxa behaves (9 and 12).
@@ -150,7 +150,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - In VS Code, a copy that comes later than 0.3 s while VS Code is not frozen still counts as nothing highlighted.
 - Not tried by hand: a microphone that is unplugged, an app that freezes during a paste, and ordinary-key shortcuts in real apps. The tests use stand-ins for these.
 - The installed copy is the one from before these fixes, until the human runs a new installer.
-- The new installer is not built yet. What: the build was stopped while packing. Why: the laptop ran out of memory (0.1 of 15.4 GB free); with both models loaded, Voxa reserves about 8.2 GB. Fix: close Voxa from its icon near the clock, then run `ISCC.exe packaging\voxa.iss` again. `dist/Voxa/` already has the fixes, but the rebuilt app has not been started yet.
+- The first try at the new installer stopped. What: the build was ended while packing. Why: the laptop ran out of memory (0.1 of 15.4 GB free); with both models loaded, Voxa reserves about 8.2 GB. Fix: Voxa was closed first, and then it worked. The rebuilt app was started with test data: both models load, it closes cleanly and logs no errors.
 - Look at how much memory Voxa keeps while nobody uses it.
 
 **Next session**
