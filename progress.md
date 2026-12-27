@@ -156,7 +156,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 **Found by the human in the new version, both fixed on the branch `fix-vscode-edit-and-pill`**
 - Editing highlighted code in VS Code wrote new text instead. Why: VS Code's editor always answers "nothing highlighted" to Windows' question about it, and Voxa believed that. Fix: a blank answer from that editor counts as no answer, so Voxa checks with a copy and puts the clipboard back. Password boxes and the terminal are still never copied from. Checked in the real VS Code 1.151.1, in a window of its own.
 - The pill lost its shape and place the first time it appeared on the other screen. Why: the screens have different scaling (100% and 125%), and Windows resizes a window that arrives from another scaling after Voxa had set its size. Fix: the hidden pill moves to the right screen first, and gets its size there. Checked by switching between both real screens.
-- Not checked yet: the writing model's answer to that edit. The installer has to be built again.
+- The writing model then made that edit right in 12 of 12 tries (three wordings, two kinds of `print` line). The speed and accuracy tests with the real recordings pass too.
 
 **Next session**
 1. Walk through the code with the human, one layer at a time, starting with layer 1 (`shortcuts.py`, `audio.py`, `desktop.py`, `paste.py`, `controller.py`): what each file does, why it is built that way, how the layers join, and a few questions at the end. Write each one with the walkthrough skill in `docs/walkthroughs/` and make its PDF. None exist yet.
@@ -165,7 +165,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 4. Look at how much memory Voxa keeps while nobody uses it.
 
 **Where things are**
-- All layers are on `main`. This log entry is on the branch `walkthroughs`, where the walkthroughs go too.
+- All layers are on `main`. This log entry and the last two fixes come with the pull request from `fix-vscode-edit-and-pill`.
 - The installer is `dist/Voxa-Setup-0.1.0.exe` (not in git). The old build folders, test setups and layer branches were deleted with the human's approval. `dist/Voxa/` must be built again before the next installer.
 
 ## 2026-12-27 — Session 2: all 7 layers joined into one app
