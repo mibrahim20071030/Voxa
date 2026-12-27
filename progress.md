@@ -168,8 +168,8 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 3. Look at how much memory Voxa keeps while nobody uses it (it reserves about 8 GB with both models).
 
 **Where things are**
-- All layers and the fixes up to PR 3 are on `main`. The first-edit fix, the test plan and this entry are on the branch `test-plan`.
-- The installer from 10:45 on 2026-12-27 has everything but the first-edit fix.
+- All layers and the fixes up to PR 3 are on `main`. The first-edit fix, the test plan and this entry come with PR 4.
+- The installer from 11:11 on 2026-12-27 has every fix, also the first-edit one. The app in it was started and loads both models; the installer itself was not run by Claude.
 - The installer is `dist/Voxa-Setup-0.1.0.exe` (not in git). The old build folders, test setups and layer branches were deleted with the human's approval. `dist/Voxa/` must be built again before the next installer.
 
 ## 2026-12-27 — Session 2: all 7 layers joined into one app
