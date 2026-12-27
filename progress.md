@@ -59,7 +59,7 @@ Chosen by the human on 2026-12-26. Ask before adding or changing anything in the
 | Learning the shortcuts | If setup is skipped, Home shows each shortcut until it has been used once. Otherwise they are only in Settings |
 | Home | Dictate / Prompt switch, search and history |
 | Stats | Own page: words dictated (today, week, all time), words per minute, time saved compared with typing 40 words per minute (labelled as an estimate), and apps used. Worked out on the laptop. Only counts are kept, so they outlast deleted history |
-| Changing shortcuts | In Settings, with a reset button. Voxa blocks known Windows shortcuts and its own other shortcut, asks Windows whether another app has claimed the keys (not possible for modifier-only combinations), and has the user press the keys twice. No app can detect every clash |
+| Changing shortcuts | In Settings: click the shortcut, press the new keys, see them appear, then Save or Cancel. There is also a reset button. Voxa blocks known Windows shortcuts and its own other shortcut, asks Windows whether another app has claimed the keys (not possible for modifier-only combinations). Save appears only when the keys pass. No app can detect every clash |
 | History | Kept 7 days by default; 30 days or forever in Settings. Deleting is instant, with Undo for a few seconds |
 | Closing the window | Voxa keeps running, with an icon and menu near the clock |
 | Start with Windows | On by default, switched in Settings |
@@ -76,12 +76,12 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - [x] Confirm or change the failure sentence in `REVIEW.md`.
 - [x] Open the `setup` PR, check that CI passes, and merge it.
 - [x] After that first CI run, add the `main` ruleset on GitHub.
-- [ ] Approve or change the app mockup.
-- [ ] Record the voice test clips (Claude provides the script and the recording tool).
+- [x] Approve or change the app mockup.
+- [ ] Record the voice test clips with `tools/record_clips.py` (it reads `benchmarks/recording_script.txt`).
 
 ## What is left
 
-- App mockup, recording script, detailed plans and the contract for all the layers.
+- Detailed plans and the contract for all the layers.
 - Layer 1's plan fills the remaining placeholders: the `verify` skill, `CODE_DIR` and the lint and test commands in `tools/checks.py`, `ruff.toml`, `pytest.ini`, `requirements.txt` and `tests/test_placeholder.py`.
 
 ## Log
@@ -111,4 +111,4 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - The review also found that voice recordings were ignored only in two folders at the repo root, so a clip saved elsewhere could have been committed. Fixed by ignoring audio files everywhere and making the scan block them. `tests/test_checks.py` covers both fixes.
 
 **Open**
-- The app mockup and the recording script.
+- The voice clips are not recorded yet.

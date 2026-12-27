@@ -1,0 +1,31 @@
+# What to read for the speech model test. One clip per line: id | text
+# Read "um" and "uh" out loud: they test whether a model keeps or drops them.
+# This text is also the answer key, so a clip must match its line word for word.
+s01 | Run the tests again and tell me which ones are still failing.
+s02 | Open the settings page and turn on dark mode.
+s03 | Can you explain what this function does in simple words?
+s04 | Commit the changes, push the branch, and open a pull request.
+s05 | Do not delete anything yet. Show me the files first.
+s06 | The meeting moved from Tuesday at three thirty to Thursday at ten.
+s07 | Please send me the report by Friday, because I need it for the presentation.
+s08 | Add a test in test_checks.py for empty files.
+s09 | Update requirements.txt and then restart the server.
+s10 | The error is in progress.md, near the bottom of the file.
+s11 | Ask Claude Code to compare Gemini, DeepSeek and Qwen.
+s12 | We could use FastAPI for the backend and PySide6 for the window.
+s13 | The API returned a 404 error, not a 500 error.
+s14 | It uses about 2.7 gigabytes of GPU memory.
+s15 | Um, I think we should, uh, start with the login page.
+s16 | So, um, the problem is that, um, the text pastes twice.
+s17 | Actually, wait, change that back to the way it was before.
+s18 | Yes.
+s19 | Stop there.
+s20 | Why does this work on my laptop but not on GitHub?
+s21 | Write a short email saying I will be ten minutes late.
+s22 | Rename the variable from user name to account name everywhere.
+s23 | First check the logs, then find the cause, and only then fix it.
+s24 | I would rather keep it simple than add another setting nobody needs.
+s25 | Their team said they're bringing it over there at two, too.
+l01 | I want you to look at the way the app saves its settings, because I think there is a problem with it. When I change the theme to dark and close the window, it goes back to light the next time I open it. I am not sure if the setting is never saved, or if it is saved and then ignored when the app starts. Before you change any code, find out which one it is and explain it to me in simple words. Then write a test that fails because of this bug. After that, fix the bug and run all the tests again. Please do not change how the settings page looks, and do not rename any files. If you find other problems while you are working on this, write them down for me, but do not fix them yet. I want to decide about those one at a time, so that each change stays small and easy to review.
+l02 | Yesterday I spent most of the afternoon working on my project at the library. It was quiet at first, but around four o'clock a big group came in and sat at the table beside me. I put my headphones on and kept going, because I was close to finishing. The part I was stuck on turned out to be simple. I had been reading the wrong file the whole time, so none of my changes made any difference. Once I noticed that, everything worked on the first try. I packed up, walked home, and made dinner. Later in the evening I wrote down what I had learned, because I know I will forget it otherwise. The main lesson was to check the simple things first. It sounds obvious, but when you are tired it is easy to skip that step and look for something complicated instead.
+l03 | Okay, so, um, here is what I am thinking for the next version. The first thing people see should be the setup, and it should take less than two minutes. Then, uh, they land on the home page, and their history is right there. I do not want a lot of text on the screen. If somebody needs help, they can find it in the settings. Um, the next thing is speed. When I stop talking, the text should show up in about one second, even if I talked for a whole minute. If that is not possible, then we should at least show that it is working. And, uh, the last thing is privacy. The recording should never leave the computer, and we should say that clearly. I think if we get those three things right, people will actually use it every day, and that matters more to me than adding more features.

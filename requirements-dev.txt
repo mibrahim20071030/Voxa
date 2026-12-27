@@ -4,3 +4,6 @@
 ruff==0.17.0
 pytest==9.2.0
 markdown-pdf==1.15
+# tools/record_clips.py: the microphone and the audio samples
+sounddevice==0.5.6
+numpy==2.5.5
