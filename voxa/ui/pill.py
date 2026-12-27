@@ -97,6 +97,7 @@ class Pill(QWidget):
         if state.phase == Phase.IDLE or not label(state):
             self.hide()
             return
+        self._go_to_screen()
         self._wave.setVisible(recording)
         self._cancel.setVisible(recording)
         self._write(label(state), 8 if recording else 24)
@@ -119,6 +120,16 @@ class Pill(QWidget):
         self._layout.setContentsMargins(SHADOW + 24, SHADOW, SHADOW + right, SHADOW)
         self._layout.activate()
         self.setFixedSize(self._layout.sizeHint().width(), inner + 2 * SHADOW)
+
+    def _go_to_screen(self) -> None:
+        """Move to the right screen before the size is set.
+
+        Windows changes the size of a window that comes to a screen with another scaling, so a size set earlier is lost.
+        """
+        if not self.isVisible():
+            self.winId()  # makes the real window, so that it can move while it is hidden
+            self.setScreen(self._user_screen())
+            self.move(self._user_screen().availableGeometry().center())
 
     def _place(self) -> None:
         room = self._user_screen().availableGeometry()

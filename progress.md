@@ -147,16 +147,21 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - One PR for all layers, not one per layer: the checks run the approved tests of all layers together, so a PR with one layer would fail. The commits of each layer stay on the branch.
 
 **Still open**
-- In VS Code, a copy that comes later than 0.3 s while VS Code is not frozen still counts as nothing highlighted.
+- In VS Code, a copy that comes later than 0.8 s while VS Code is not frozen still counts as nothing highlighted.
 - Not tried by hand: a microphone that is unplugged, an app that freezes during a paste, and ordinary-key shortcuts in real apps. The tests use stand-ins for these.
 - The installed app has the same date and size as the new build, so it seems to be updated already.
 - The first try at the new installer stopped. What: the build was ended while packing. Why: the laptop ran out of memory (0.1 of 15.4 GB free); with both models loaded, Voxa reserves about 8.2 GB. Fix: Voxa was closed first, and then it worked. The rebuilt app was started with test data: both models load, it closes cleanly and logs no errors.
 - Look at how much memory Voxa keeps while nobody uses it.
 
+**Found by the human in the new version, both fixed on the branch `fix-vscode-edit-and-pill`**
+- Editing highlighted code in VS Code wrote new text instead. Why: VS Code's editor always answers "nothing highlighted" to Windows' question about it, and Voxa believed that. Fix: a blank answer from that editor counts as no answer, so Voxa checks with a copy and puts the clipboard back. Password boxes and the terminal are still never copied from. Checked in the real VS Code 1.151.1, in a window of its own.
+- The pill lost its shape and place the first time it appeared on the other screen. Why: the screens have different scaling (100% and 125%), and Windows resizes a window that arrives from another scaling after Voxa had set its size. Fix: the hidden pill moves to the right screen first, and gets its size there. Checked by switching between both real screens.
+- Not checked yet: the writing model's answer to that edit. The installer has to be built again.
+
 **Next session**
 1. Walk through the code with the human, one layer at a time, starting with layer 1 (`shortcuts.py`, `audio.py`, `desktop.py`, `paste.py`, `controller.py`): what each file does, why it is built that way, how the layers join, and a few questions at the end. Write each one with the walkthrough skill in `docs/walkthroughs/` and make its PDF. None exist yet.
 2. Give the human a plan for testing the app thoroughly.
-3. Ask what the pill said for highlighted text in VS Code: Edit (right) or Write (then the blank answer from VS Code must not be trusted, which needs the human's approval because the contract says it counts).
+3. Try editing highlighted code in VS Code again with the new version.
 4. Look at how much memory Voxa keeps while nobody uses it.
 
 **Where things are**

@@ -369,10 +369,14 @@ def test_the_whole_line_vs_code_copies_with_nothing_highlighted_is_ignored():
     assert (app.sent, app.content) == ([COPY], USERS)
 
 
-@pytest.mark.parametrize("change", [{"focus": FakeControl([], name="native-edit-context")},
-                                    {"focus": FakeControl(password=True, name="monaco-inputbox")}], ids=["blank", "password"])
-def test_nothing_is_copied_when_vs_code_answers(change):
-    app = FakeVsCode(**change)
+def test_a_blank_answer_from_vs_codes_editor_is_not_believed():
+    app = FakeVsCode(focus=FakeControl([], name="native-edit-context"))
+    assert app.find() == OLD_WORDS
+    assert (app.sent, app.content) == ([COPY], USERS)
+
+
+def test_a_password_in_vs_code_is_never_copied():
+    app = FakeVsCode(focus=FakeControl([], password=True, name="monaco-inputbox"))
     assert app.find() == ""
     assert app.sent == []
 
@@ -419,8 +423,8 @@ def test_what_another_app_copies_meanwhile_stays():
 
 def test_what_the_user_copies_by_hand_after_the_time_is_up_stays():
     app = FakeVsCode(delay=None)
-    app.later(0.5, lambda: app.held.append(CTRL))
-    app.later(0.6, lambda: app.copy("by hand", 1))
+    app.later(1.0, lambda: app.held.append(CTRL))
+    app.later(1.1, lambda: app.copy("by hand", 1))
     assert app.find() is None
     app.sleep(1)
     assert app.content == "by hand"
@@ -441,7 +445,7 @@ def test_nothing_is_pressed_when_the_shortcut_stays_held():
 
 @pytest.mark.parametrize("change", [
     {"focus": FakeControl(name="xterm-helper-textarea")}, {"focus": FakeControl(name="webview")}, {"focus": None},
-    {"in_front": 2}, {"now": 0.4}, {"held": [SHIFT]}, {"changes": 9},
+    {"in_front": 2}, {"now": 0.9}, {"held": [SHIFT]}, {"changes": 9},
 ], ids=["terminal", "not sure", "no focus", "other window", "too late", "key pressed", "clipboard changed"])
 def test_ctrl_c_is_not_pressed_when_something_changed_just_before(change):
     app = FakeVsCode()

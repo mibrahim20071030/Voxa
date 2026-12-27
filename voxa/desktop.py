@@ -26,7 +26,8 @@ KEYS_RELEASED_S = 0.7  # how long to wait for the user to let go of the shortcut
 IN_FRONT_S = 0.5       # how long a window may take to come to the front
 FOCUS_CHECK_S = 0.25   # how long VS Code may take to say where its focus is
 SELECTION_S = 0.3      # how long finding the highlighted text may take
-VS_CODE_ANSWER_S = 0.15  # VS Code's part of that, so there is time left for a copy
+VS_CODE_S = 0.8        # the same for VS Code, where a copy has to wait until the shortcut is released
+VS_CODE_ANSWER_S = 0.15  # the part of that for its own answer, so there is time left for a copy
 LATE_COPY_S = 2.0      # how long VS Code may take to copy and still get the user's clipboard put back
 RESTORE_TRIES = 3
 CLIPBOARD_TRIES, CLIPBOARD_PAUSE_S = 20, 0.025
@@ -306,12 +307,15 @@ class Automation:
             return None
 
 
+_EDITOR_CLASSES = ("monaco", "inputarea", "native-edit-context")  # of VS Code
+
+
 def in_vs_code_terminal(class_names: Iterable[str]) -> bool | None:
     """Reads the class names from the focused control outwards. None when they do not tell."""
     for name in class_names:
         if "xterm" in name or "terminal" in name:
             return True
-        if any(part in name for part in ("monaco", "inputarea", "native-edit-context")):
+        if any(part in name for part in _EDITOR_CLASSES):
             return False
     return None
 
@@ -342,7 +346,10 @@ def _highlighted(library, process_id: int) -> str | None:
             return ""  # an answer, so that nobody tries another way
         pattern = control.GetPattern(library.PatternId.TextPattern)
         if pattern:
-            return _text_of(pattern.GetSelection())
+            text = _text_of(pattern.GetSelection())
+            if not text.strip() and any(part in control.ClassName.lower() for part in _EDITOR_CLASSES):
+                return None  # VS Code's editor always says this, also when text is highlighted
+            return text
         control = control.GetParentControl()
     return None
 
@@ -422,7 +429,7 @@ class WindowsDesktop:
 
         Taking "no answer" for "nothing highlighted" would write new text over the highlight.
         """
-        too_late = self._clock() + SELECTION_S
+        too_late = self._clock() + (VS_CODE_S if may_copy(target) else SELECTION_S)
         process_id = self._screen.process_id(target.hwnd)
         limit_s = VS_CODE_ANSWER_S if may_copy(target) else SELECTION_S
 
