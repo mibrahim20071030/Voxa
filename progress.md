@@ -35,19 +35,34 @@ The human chose to decide everything first and then build all the layers with su
 |---|---|---|---|
 | Cost | Local models by default; cloud models are optional with the user's own key, and tested with fake replies | Everything is free for now | Paid test calls |
 | App | Python 3.13 with PySide6 | The speech tools are in Python, so it stays one app | A separate web interface |
-| Speech model | Compare Cohere Transcribe 2.0 Nano, Parakeet 0.6B v2 and Qwen3-ASR 1.7B on the human's recordings. Parakeet is the starter | Public scores are close; his voice and microphone decide | Picking from public scores alone |
+| Speech model | Cohere Transcribe 2.0 Nano on the GPU (see the results below) | Ties for accuracy, fast, and 1.6 GB leaves room for the writing model | Parakeet 0.6B v2 (4.2 to 5.3 GB on the GPU, or 0.7 s per short clip on the processor); Qwen3-ASR 1.7B (up to 6.8 s on a long clip) |
 | Language model | Qwen3.5-4B, compared with Gemma 4 E4B, run with llama.cpp inside the app | About 2.7 GB, so it fits next to the speech model in 8 GB | Qwen3.5-9B (about 5.7 GB); Ollama (a separate install for users) |
 | Shortcuts | Left Ctrl + Windows: dictate, or prompt when prompt mode is on. Left Ctrl + Shift + Alt: write, or edit when text is highlighted | Two shortcuts to remember | Left Ctrl + Windows + Alt for write (contains the dictation shortcut) |
 | Highlight unknown | If an app does not report highlighted text, use write mode. The pill shows "Write" or "Edit". Never send Ctrl+C to a terminal to find out, because it interrupts the running program | The human can see the mode | Guessing |
 | Pasting | Clipboard and Ctrl+V, then restore the clipboard | Faster than typing each letter | Typing characters |
 | Switched windows | Go back to the original window; if that fails, keep the text on the clipboard and say so | Words are never lost or pasted in the wrong place | Pasting wherever the cursor is |
-| Long recordings | Silero voice activity detection splits at pauses | Parakeet's tool handles about 20 to 30 s at a time | One long pass |
+| Long recordings | Silero voice activity detection finds pauses, and finished phrases are transcribed while the human is still talking | Cohere needs parts of 35 s or less, and took 1.3 s for 45 s of speech in one go | One long pass |
+| Snippets | Expand only when the whole dictation is the phrase | Ordinary sentences never expand by accident | Expanding inside sentences |
+| CI | Runs on Windows once there is app code | Voxa is a Windows app | Linux |
 | Privacy | History is text only, stored on the laptop; audio is never saved by the app. API keys go in Windows Credential Manager | Private | Saving audio; keys in a file |
 | Removing ums | Fixed rules | Instant, and cannot reword | A language model |
 | Learned words | Added by hand on the Dictionary page | Learning automatically would mean reading other apps | Automatic learning |
 | Model failure | Prompt mode pastes the plain transcript; write and edit modes show an error and paste nothing | Pasting a spoken request would not help | Failing silently |
 | Look | Full app window with its own design: a left sidebar (Home, Dictionary, Snippets, Stats, Models, Settings) and light and dark themes, light by default and switched in Settings, with an orange accent. A small dark pill at the bottom center shows a live wave and the mode. | The human's choice. Show information only when the user looks for it, and make it easy to find | Top tabs; teal, blue and plum themes |
 | Installer | PyInstaller and Inno Setup, unsigned, with models downloaded on first launch | Smaller installer, free | A paid signing certificate |
+
+### Speech model results
+
+27 clips of the human's voice on the K66 microphone, RTX 5060 laptop, 5 timed runs per clip. Made with `benchmarks/compare_speech.py`. "Wrong" is word error rate with ums ignored.
+
+| Model | Short clips wrong | Long clips wrong | Short clip, typical | Short clip, slow (p95) | Slowest long clip | GPU memory |
+|---|---|---|---|---|---|---|
+| Cohere Transcribe 2.0 Nano | 4.2% | 0.9% | 162 ms | 211 ms | 1.3 s | 1.6 GB |
+| Qwen3-ASR 1.7B | 4.7% | 0.4% | 516 ms | 659 ms | 6.8 s | 4.7 GB |
+| Parakeet 0.6B v2 | 6.8% | 0.7% | 42 ms | 85 ms | 0.3 s | 5.3 GB (4.2 GB with a 3 GB limit set) |
+| Parakeet, processor only | 7.6% | 0.9% | 688 ms | 825 ms | 1.8 s | none |
+
+The short clips hold too few words to call the accuracy differences between the top models real, so speed and memory decided. Many of the misses are names ("PySide6", "Claude Code"), which the Dictionary is meant to fix.
 
 ### App behavior
 
@@ -77,7 +92,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - [x] Open the `setup` PR, check that CI passes, and merge it.
 - [x] After that first CI run, add the `main` ruleset on GitHub.
 - [x] Approve or change the app mockup.
-- [ ] Record the voice test clips with `tools/record_clips.py` (it reads `benchmarks/recording_script.txt`).
+- [x] Record the voice test clips with `tools/record_clips.py` (it reads `benchmarks/recording_script.txt`).
 
 ## What is left
 
@@ -107,8 +122,11 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - Build all the layers with subagents after the decisions, instead of one at a time.
 
 **Problems**
+- Cohere crashed while loading in the test. Its library switched on an optional add-on that needs a package not available on Windows. Fixed by turning the add-on off (`use_kernels=False`).
 - The code review found that the secret scan did not know Claude, Gemini or DeepSeek keys, so a real key could have been committed with every check passing. The scan only had patterns for AWS, Postgres and private keys. Fixed by adding patterns for the three providers and blocking any filled-in value for their key names.
 - The review also found that voice recordings were ignored only in two folders at the repo root, so a clip saved elsewhere could have been committed. Fixed by ignoring audio files everywhere and making the scan block them. `tests/test_checks.py` covers both fixes.
 
 **Open**
-- The voice clips are not recorded yet.
+- Clip s01 is mostly silence and does not hold its sentence, so it is left out of the scores until it is recorded again (`tools/record_clips.py --redo s01`).
+- How Voxa runs the speech model: the small library (onnx-asr) supports Cohere only in version 0.14, which is not on PyPI yet. The official library works today but makes the app several GB larger.
+- `docs/contract.md` says how all the pieces connect. The human has not approved it yet.

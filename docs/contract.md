@@ -1,0 +1,286 @@
+# Voxa contract
+
+How the pieces connect. Every agent follows these names, signatures and rules exactly. If something here is wrong or cannot be met, stop and report it; do not change it. Decisions and their reasons are in `progress.md`.
+
+## Rules for every file
+
+- Python 3.13, package `voxa/`, type hints, small functions, `ruff` clean.
+- Every module imports on any computer. Windows calls, GPU libraries, the microphone and models are loaded inside functions, never at import.
+- Outside things (Windows, microphone, models, network, clock, credential store) are passed in, so tests use fakes. No test touches the real clipboard, keyboard, microphone, registry, credential store or network.
+- Audio stays in memory. No code writes audio to disk or sends it anywhere.
+- Never log or show an API key, the text of a dictation, or the clipboard.
+- Errors the user sees are one plain sentence that says what happened and what to do.
+- Audio is a mono `numpy.float32` array from -1 to 1 at 16,000 Hz.
+
+## `voxa/types.py` (written by the lead before the build)
+
+```python
+class Mode(StrEnum): DICTATE = "dictate"; PROMPT = "prompt"; WRITE = "write"; EDIT = "edit"
+
+@dataclass(frozen=True)
+class Target:                 # the window the user was in when recording started
+    hwnd: int
+    process: str              # "WindowsTerminal.exe"
+    app: str                  # shown to the user: "Claude Code", "Word", "VS Code", "Browser"
+    is_terminal: bool
+
+class Phase(StrEnum): IDLE; RECORDING; WORKING; COPIED; FAILED    # values are the lower-case names
+
+@dataclass(frozen=True)
+class State:
+    phase: Phase
+    mode: Mode | None = None
+    message: str = ""
+
+@dataclass(frozen=True)
+class Entry: id: int; created: datetime (timezone-aware); mode: Mode; app: str; text: str
+
+@dataclass(frozen=True)
+class Snippet: say: str; paste: str
+
+@dataclass(frozen=True)
+class Settings:
+    theme: str = "light"                      # "light" | "dark"
+    start_with_windows: bool = True
+    sounds: bool = False
+    microphone: str = ""                      # empty = the Windows default
+    exact_words: bool = False
+    prompt_mode: bool = False
+    press_enter: bool = False
+    project_folder: str = ""
+    history_days: int = 7                     # 7 | 30 | 0 (forever)
+    dictate_keys: tuple[str, ...] = ("Left Ctrl", "Windows")
+    write_keys: tuple[str, ...] = ("Left Ctrl", "Shift", "Alt")
+    writing_model: str = "local"              # "local" | "claude" | "gemini" | "deepseek"
+    setup_done: bool = False
+    used_dictate: bool = False
+    used_write: bool = False
+
+class VoxaError(Exception): ...               # str(error) is safe to show the user
+class ModelError(VoxaError): ...
+```
+
+## Layer 1: basic dictation
+
+`voxa/shortcuts.py`
+```python
+class ShortcutMatcher:
+    def __init__(self, shortcuts: dict[str, tuple[str, ...]])      # {"dictate": keys, "write": keys}
+    def feed(self, key: str, down: bool) -> str | None             # the action to run, or None
+class KeyboardHook:                                                # Windows only, thin
+    def __init__(self, matcher, on_action: Callable[[str], None], on_escape: Callable[[], None])
+    def start(self) -> None; def stop(self) -> None
+    recording: bool                                                # Esc is taken only while True
+```
+- Physical key names: `Left Ctrl`, `Right Ctrl`, `Left Shift`, `Right Shift`, `Left Alt`, `Right Alt`, `Left Windows`, `Right Windows`, and `A`, `1`, `F5`, `Space` and so on.
+- In a shortcut, `Shift` and `Windows` match either side. `Alt` matches only `Left Alt`, because AltGr on many keyboards arrives as Left Ctrl + Right Alt.
+- A modifier-only shortcut fires when the first of its keys is released, if exactly those keys were held and nothing else was pressed since the first went down. So Ctrl + Windows + D still belongs to Windows, and Left Ctrl + Windows + Shift fires nothing.
+- A shortcut with an ordinary key fires when that key goes down with exactly the other keys held.
+- One press fires once. Key repeat fires nothing more. After firing, all keys must be released before anything can fire again.
+- The hook sends a harmless unassigned key before a modifier-only release, so the Start menu, menu bars and the keyboard language do not react.
+
+`voxa/audio.py`
+```python
+class Recorder:                               # protocol; MicrophoneRecorder is the real one
+    def start(self, on_audio: Callable[[np.ndarray], None], on_level: Callable[[float], None]) -> None   # level 0..1
+    def stop(self) -> None
+```
+Starting without a usable microphone raises `VoxaError`.
+
+`voxa/desktop.py`
+```python
+class Desktop:                                # protocol; WindowsDesktop is the real one
+    def foreground(self) -> Target
+    def activate(self, target: Target) -> bool          # True only if target is now in front
+    def press_paste(self) -> None; def press_enter(self) -> None
+    def selection(self, target: Target) -> str | None   # layer 6; None = none, or the app does not say
+class Clipboard:                              # protocol; WindowsClipboard is the real one
+    def snapshot(self) -> object; def restore(self, snapshot: object) -> None
+    def write_text(self, text: str) -> None; def read_text(self) -> str | None
+def app_name(process: str, title: str) -> str
+def is_terminal(process: str) -> bool
+```
+- `app_name`: a terminal whose title contains "claude" (any case) is `Claude Code`, another terminal is `Terminal`; `WINWORD.EXE` is `Word`; `Code.exe` is `VS Code`; Chrome, Edge, Firefox and Brave are `Browser`; anything else is the process name without `.exe`.
+- Terminals: `WindowsTerminal.exe`, `powershell.exe`, `pwsh.exe`, `cmd.exe`, `conhost.exe`, `OpenConsole.exe`, `wezterm-gui.exe`, `alacritty.exe`. Process names compare without case.
+- `write_text` marks the text so Windows clipboard history does not keep it.
+
+`voxa/paste.py`
+```python
+class PasteResult(StrEnum): PASTED = "pasted"; COPIED = "copied"
+def paste(text: str, target: Target, desktop, clipboard, *, press_enter: bool = False,
+          wait: Callable[[float], None] = time.sleep) -> PasteResult
+```
+- Goes back to `target` first. If that fails: the text is left on the clipboard, nothing is pressed, result `COPIED`.
+- Otherwise: snapshot, write, paste, wait, restore, result `PASTED`. Restore only if the clipboard still holds our text, so something the user copied meanwhile survives.
+- For a terminal, trailing line breaks are removed first, because they could run a command. Enter is pressed only after `PASTED` and only when asked.
+
+`voxa/controller.py`
+```python
+class Controller:
+    def __init__(self, *, recorder, live, desktop, clipboard, store, writer, on_state: Callable[[State], None],
+                 on_level: Callable[[float], None] = ..., run: Callable[[Callable[[], None]], None], clock=..., wait=...)
+    state: State
+    def handle(self, action: str) -> None      # "dictate" or "write"
+    def cancel(self) -> None
+```
+- Idle, `COPIED` or `FAILED` + an action: remember `desktop.foreground()`, start recording. `dictate` is `PROMPT` when `settings.prompt_mode`, else `DICTATE`. `write` is `EDIT` when `desktop.selection(target)` has text that is not only spaces, else `WRITE`.
+- Recording + any action: stop, go to `WORKING`, and give the rest to `run` (a background thread in the app, a direct call in tests).
+- Working + an action: ignored. `cancel()` while recording or working: nothing is pasted or saved, back to `IDLE`.
+- An empty transcript goes back to `IDLE` and pastes nothing.
+- `DICTATE`: `clean(...)`, paste. `PROMPT`: cleaned text to `writer.prompt`; on `ModelError` paste the cleaned text instead. `WRITE`: `writer.write`; `EDIT`: `writer.edit`; on `ModelError` both go to `FAILED` with its message and paste nothing.
+- After a paste or a copy: `store.add_entry(...)` and mark the shortcut used. `PASTED` ends in `IDLE`, `COPIED` in `COPIED`. Any other exception ends in `FAILED` with a general message, never a crash.
+
+## Layer 2: speed and accuracy
+
+`voxa/speech.py`
+```python
+class Transcriber:                            # protocol; CohereTranscriber is the real one
+    def load(self) -> None                    # load and warm up; safe to call twice
+    def transcribe(self, audio: np.ndarray) -> str
+class SpeechDetector:                         # protocol; SileroDetector is the real one
+    def speech(self, audio: np.ndarray) -> list[tuple[int, int]]     # sample ranges, in order
+```
+`voxa/live.py`
+```python
+MAX_PART_S = 30
+def split_at_pauses(ranges: list[tuple[int, int]], max_samples: int) -> list[tuple[int, int]]
+class LiveTranscriber:
+    def __init__(self, transcriber, detector, *, part_s: float = 12, run=...)
+    def start(self) -> None; def feed(self, audio: np.ndarray) -> None
+    def finish(self) -> str; def cancel(self) -> None
+```
+- `split_at_pauses` joins neighbouring speech ranges into parts no longer than `max_samples`, breaking only at pauses. One range longer than that is cut into pieces that fit. Nothing is lost or repeated.
+- Once `part_s` seconds are waiting and there is a pause, the finished part is transcribed while the user is still talking. `finish()` does the rest and joins all parts in order with single spaces.
+- A recording with no speech returns `""` without calling the transcriber. After `cancel()`, nothing from that recording appears in the next one.
+
+`benchmarks/compare_speech.py` scores models on the human's recordings. Target: 1 s from stop to paste, for short clips and one-minute clips.
+
+## Layer 3: the app
+
+`voxa/store.py` (SQLite, one file; safe to use from several threads)
+```python
+class Store:
+    def __init__(self, path: Path | str, clock: Callable[[], datetime] = ...)
+    def settings(self) -> Settings; def update_settings(self, **changes) -> Settings
+    def add_entry(self, mode: Mode, app: str, text: str, seconds: float) -> Entry     # also counts words for stats
+    def history(self, query: str = "") -> list[Entry]                 # newest first; text, mode or app contains query, any case
+    def delete_entry(self, entry_id: int) -> None; def restore_entries(self, entries: list[Entry]) -> None
+    def clear_history(self) -> list[Entry]                            # what was removed, for Undo
+    def purge(self) -> int                                            # removes entries older than history_days; 0 keeps all
+    def words(self) -> list[str]; def add_word(self, word: str) -> None; def remove_word(self, word: str) -> None
+    def snippets(self) -> list[Snippet]; def save_snippet(self, snippet: Snippet, replaces: str | None = None) -> None
+    def remove_snippet(self, say: str) -> None
+    def stats(self, period: str) -> Stats                             # "today" | "week" | "all"
+@dataclass(frozen=True)
+class Stats: words: int; words_per_minute: int; minutes_saved: int; days: list[tuple[date, int]]; apps: list[tuple[str, int]]
+```
+- Newest words and snippets first. Adding a word or snippet phrase that exists (any case) raises `VoxaError`. Empty ones do too.
+- Unknown settings names raise `TypeError`. A damaged or unknown stored value falls back to its default.
+- Stats keep counts only, so deleting or purging history does not change them. `restore_entries` does not count words again.
+- `week` is today and the six days before it, in local time. `days` is always those seven days, oldest first, with 0 for empty days. `apps` holds whole percentages, largest first, adding up to 100 when there is any data.
+- `words_per_minute` = words / speaking minutes. `minutes_saved` = words / 40 minus speaking minutes, never below 0. Both rounded, and 0 without data. Only `DICTATE` and `PROMPT` count towards these two.
+
+`voxa/shortcut_rules.py`: `def problem_with(keys: tuple[str, ...], other: tuple[str, ...], claimed: Callable[[tuple[str, ...]], bool] = ...) -> str` returns "" when the keys can be saved. It refuses: fewer than two keys, no modifier, known Windows shortcuts (it names what they do), the other Voxa shortcut, a modifier-only shortcut that contains or is contained in the other one, and keys another app has claimed.
+
+`voxa/autostart.py`: `def set_autostart(enabled: bool, command: str, registry=...) -> None`, in the current user's Run key, value name `Voxa`.
+
+`voxa/ui/` (PySide6), following the approved mockup
+```python
+class MainWindow(QMainWindow): def __init__(self, store, services: Services)
+class Pill(QWidget):           def show_state(self, state: State) -> None; def set_level(self, level: float) -> None; cancelled = Signal()
+class Tray(QSystemTrayIcon):   opened, settings_opened, quit_requested = Signal(); prompt_toggled = Signal(bool)
+class SetupWindow(QWidget):    finished = Signal(bool)                # False when skipped
+@dataclass
+class Services: microphones, save_key, has_key, set_autostart, shortcut_problem, choose_folder, shortcuts_changed   # callables
+```
+- Object names used by tests: `nav_home`, `nav_dictionary`, `nav_snippets`, `nav_stats`, `nav_models`, `nav_settings`, `history_search`, `mode_dictate`, `mode_prompt`, `shortcut_hints`, `undo_button`, `word_input`, `word_add`, `snippet_say`, `snippet_paste`, `snippet_save`, `model_local`, `model_claude`, `model_gemini`, `model_deepseek`, `api_key`, `api_key_save`, `theme_light`, `theme_dark`, `keep_7`, `keep_30`, `keep_0`, `toggle_<settings field>`, `shortcut_dictate`, `shortcut_write`, `shortcut_save`, `shortcut_cancel`, `shortcut_reset`, `pill_label`, `pill_cancel`, `setup_next`, `setup_back`, `setup_skip`.
+- The pill never takes focus, stays on top, and is hidden when `IDLE`. Its label is `Dictate`, `Prompt`, `Write` or `Edit` while recording, `Working`, `Copied. Press Ctrl + V`, or the failure message.
+- Closing the main window hides it. Only Quit in the tray menu ends the app.
+
+`voxa/app.py`: `def main() -> int` joins everything. The lead writes it.
+
+## Layer 4: clean text
+
+`voxa/text.py`
+```python
+def remove_fillers(text: str) -> str
+def apply_dictionary(text: str, words: list[str]) -> str
+def match_snippet(text: str, snippets: list[Snippet]) -> str | None
+def fix_file_names(text: str, names: list[str]) -> str
+def project_files(folder: str, limit: int = 5000) -> list[str]
+def clean(text: str, *, exact: bool, words: list[str], snippets: list[Snippet], files: list[str]) -> str
+```
+- `remove_fillers` removes um, uh, erm and their longer spellings, with the commas around them, and repairs spacing and the capital at the start of a sentence. It never touches real words ("umbrella", "like", "so", "well"), and keeps an immediately repeated word ("that that").
+- `apply_dictionary` replaces whole words only: a match that ignores case, spaces, hyphens and number words ("pyside six" becomes `PySide6`), or a close misspelling of a word with at least five letters ("claude coe" becomes `Claude Code`). An ordinary English word is never replaced by a close match.
+- `match_snippet` matches only when the whole dictation is the phrase, ignoring case and end punctuation, so ordinary sentences never expand.
+- `fix_file_names` turns spoken or half-written names into real ones: "test underscore checks dot py", "test checks.py" and "test_checks.py" all become `test_checks.py`. When two files fit, the text stays as it was.
+- `project_files` skips hidden folders, `.venv`, `node_modules`, `__pycache__`, `dist` and `build`, does not follow links out of the folder, and returns `[]` for a missing folder.
+- `clean` order: snippet (returned as saved), fillers, dictionary, file names. `exact=True` keeps fillers but still does the rest. All of it takes under 50 ms for a one-minute dictation with 500 words in the dictionary and 5,000 files.
+
+## Layer 5: prompt and write modes
+
+`voxa/writing/`
+```python
+# base.py
+class LanguageModel:                          # protocol
+    def complete(self, system: str, user: str) -> str            # raises ModelError
+Post = Callable[[str, dict[str, str], dict, float], dict]        # url, headers, body, timeout -> JSON reply
+class HttpError(Exception): status: int | None                   # None = no answer or a time-out
+# local.py, claude.py, gemini.py, deepseek.py
+class LocalModel:    def __init__(self, base_url: str, token: str, post: Post)
+class ClaudeModel:   def __init__(self, key: str, post: Post)     # GeminiModel and DeepSeekModel are the same
+# server.py (Windows, thin): starts llama.cpp's llama-server on 127.0.0.1 with a random port and token, and stops it with the app
+# writer.py
+class Writer:
+    def __init__(self, store, keys: KeyStore, local: Callable[[], LanguageModel], post: Post)
+    def prompt(self, text: str, files: list[str]) -> str; def write(self, request: str) -> str
+    def edit(self, selected: str, instruction: str) -> str
+# voxa/keys.py
+class KeyStore:                               # Windows Credential Manager, service name "Voxa"
+    def get(self, provider: str) -> str | None; def set(self, provider: str, key: str) -> None; def delete(self, provider: str) -> None
+```
+- `Writer` reads `settings().writing_model` on every call. With `local`, no request goes to any host but 127.0.0.1, even if keys are saved and even if the local model fails. A cloud failure never switches to another provider.
+- A cloud model without a key raises `ModelError` that says to add one on the Models page. 401 and 403 say the key was refused, 429 says to wait or check the account's limits, `None` says it could not be reached. No message contains the key or the user's text.
+- Each call makes one request, plus at most one retry after 429, 5xx or no answer. The user's words and the highlighted text go in the user message, marked as text to work on, never in the system message.
+- Replies are stripped of surrounding quotes, code fences and lead-ins such as "Here is". An empty reply raises `ModelError`.
+- `prompt` keeps the meaning, adds no requirement the user did not say, and answers nothing. Only file names that appear in the text are sent, never the whole list.
+
+## Layer 6: voice editing
+
+`WindowsDesktop.selection` asks the app through Windows UI Automation. If the app does not answer and is VS Code, it may copy with Ctrl + C, restore the clipboard, and ignore the copy when VS Code marks it as made with nothing selected. It never sends Ctrl + C to a terminal, and gives up after 300 ms. The decision lives in `voxa/selection.py`:
+```python
+def read_selection(target: Target, automation: Callable[[], str | None], copy: Callable[[], str | None]) -> str | None
+```
+Edited text replaces the highlight by pasting over it. In a terminal it is pasted at the cursor. The old text stays reachable with the app's own undo.
+
+## Layer 7: installer
+
+`voxa/downloads.py`
+```python
+@dataclass(frozen=True)
+class ModelFile: name: str; url: str; size: int; sha256: str
+Fetch = Callable[[str, int], Iterator[bytes]]                    # url, first byte -> the bytes from there
+def missing(files: list[ModelFile], folder: Path) -> list[ModelFile]
+def download(file: ModelFile, folder: Path, fetch: Fetch, on_progress: Callable[[int, int], None]) -> Path
+```
+- Downloads go to `<name>.part`, continue where they stopped, and are renamed only after the size and SHA-256 match. A wrong file is deleted and raises `VoxaError`. Only `https` addresses are allowed. Names with a path in them are refused. Too little disk space raises `VoxaError` before anything is downloaded.
+
+`voxa/paths.py`: `def data_folder() -> Path` is `%LOCALAPPDATA%\Voxa`. `voxa/single.py`: a second start shows the first window instead.
+`packaging/voxa.spec` (PyInstaller, one folder) and `packaging/voxa.iss` (Inno Setup, per user, no administrator rights). Uninstalling asks before removing history and models.
+
+## Who builds what
+
+| Layer | Builder files | Acceptance tests |
+|---|---|---|
+| 1a | `shortcuts.py` | `test_layer1_dictation.py` |
+| 1b | `audio.py`, `desktop.py`, `paste.py` | same |
+| 1c | `controller.py` | same |
+| 2 | `speech.py`, `live.py` | `test_layer2_speed.py` |
+| 3a | `store.py`, `shortcut_rules.py`, `autostart.py` | `test_layer3_app.py` |
+| 3b | `ui/` | same |
+| 4 | `text.py` | `test_layer4_text.py` |
+| 5 | `writing/`, `keys.py` | `test_layer5_writing.py` |
+| 6 | `selection.py`, `WindowsDesktop.selection` | `test_layer6_editing.py` |
+| 7 | `downloads.py`, `paths.py`, `single.py`, `packaging/` | `test_layer7_installer.py` |
+
+Layers 1 to 5 are built at the same time. 6 follows 1 and 5, and 7 comes last.
