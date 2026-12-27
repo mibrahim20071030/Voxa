@@ -46,8 +46,25 @@ The human chose to decide everything first and then build all the layers with su
 | Removing ums | Fixed rules | Instant, and cannot reword | A language model |
 | Learned words | Added by hand on the Dictionary page | Learning automatically would mean reading other apps | Automatic learning |
 | Model failure | Prompt mode pastes the plain transcript; write and edit modes show an error and paste nothing | Pasting a spoken request would not help | Failing silently |
-| Look | Full app window with its own design: a left sidebar (Home, Dictionary, Snippets, Models, Settings) and light and dark themes, switched in Settings, with an orange accent. A small dark pill at the bottom center shows a live wave and the mode. | The human's choice. Show information only when the user looks for it, and make it easy to find | Top tabs; teal, blue and plum themes |
+| Look | Full app window with its own design: a left sidebar (Home, Dictionary, Snippets, Stats, Models, Settings) and light and dark themes, light by default and switched in Settings, with an orange accent. A small dark pill at the bottom center shows a live wave and the mode. | The human's choice. Show information only when the user looks for it, and make it easy to find | Top tabs; teal, blue and plum themes |
 | Installer | PyInstaller and Inno Setup, unsigned, with models downloaded on first launch | Smaller installer, free | A paid signing certificate |
+
+### App behavior
+
+Chosen by the human on 2026-12-26. Ask before adding or changing anything in the interface. Every piece of text belongs to a control, a row or a labelled group, and the window works at small sizes (the sidebar shrinks to icons).
+
+| Area | Decision |
+|---|---|
+| First launch | Three setup steps: microphone, practice dictation, practice write mode. The speech model downloads first, because practice needs it. Setup can be skipped, and run again from Settings |
+| Learning the shortcuts | If setup is skipped, Home shows each shortcut until it has been used once. Otherwise they are only in Settings |
+| Home | Dictate / Prompt switch, search and history |
+| Stats | Own page: words dictated (today, week, all time), words per minute, time saved compared with typing 40 words per minute (labelled as an estimate), and apps used. Worked out on the laptop. Only counts are kept, so they outlast deleted history |
+| Changing shortcuts | In Settings, with a reset button. Voxa blocks known Windows shortcuts and its own other shortcut, asks Windows whether another app has claimed the keys (not possible for modifier-only combinations), and has the user press the keys twice. No app can detect every clash |
+| History | Kept 7 days by default; 30 days or forever in Settings. Deleting is instant, with Undo for a few seconds |
+| Closing the window | Voxa keeps running, with an icon and menu near the clock |
+| Start with Windows | On by default, switched in Settings |
+| Pill | Appears only while recording or working, or to show an error. Cancel with Esc or the X |
+| Sounds | Off by default, switched in Settings |
 
 ### Layer N plan
 
