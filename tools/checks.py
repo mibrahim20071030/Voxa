@@ -14,8 +14,7 @@ approved with tools/approve_tests.py, which saves their hash. Until then they ar
 (they fail by design before the code exists), and --ci fails. After approval, any change to
 them fails the checks, so a change cannot reach main without the human seeing it.
 
-The secret scan works for any language. The lint and test steps are for Python;
-see PLACEHOLDER (Python) below to change them.
+The secret scan works for any language. The lint and test steps are for Python.
 """
 import hashlib
 import re
@@ -25,8 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# PLACEHOLDER: the folder the tests are run from. Use ROOT when the code sits at the top
-# of the repo, or ROOT / "<subfolder>" when it lives in a subfolder with its own pytest.ini.
+# The folder the tests are run from.
 CODE_DIR = ROOT
 ACCEPTANCE_DIR = CODE_DIR / "tests" / "acceptance"
 APPROVAL_FILE = ACCEPTANCE_DIR / ".approved"
@@ -205,8 +203,6 @@ def run_checks(staged_only: bool = False, ci: bool = False) -> tuple[bool, str]:
     ok &= passed
     skip_acceptance = [] if run_acceptance or not ACCEPTANCE_DIR.is_dir() else [f"--ignore={ACCEPTANCE_DIR}"]
 
-    # PLACEHOLDER (Python): the lint and test commands. For another language replace the two
-    # commands, for example ["npm", "run", "lint"] and ["npm", "test"].
     steps = [
         ("lint (ruff)", [sys.executable, "-m", "ruff", "check", "--quiet", "--output-format", "concise", "."], ROOT),
         ("tests (pytest)", [sys.executable, "-m", "pytest", "-q", *skip_acceptance], CODE_DIR),

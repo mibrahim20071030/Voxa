@@ -18,7 +18,8 @@ permissions:
 jobs:
   checks:
     # Pinned so a new runner image cannot change the result on its own. Bump by hand.
-    runs-on: ubuntu-24.04
+    # Windows, because Voxa is a Windows app.
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

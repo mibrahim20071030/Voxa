@@ -31,7 +31,7 @@ A Windows app that types what I say into whatever text box I'm in, turns ramblin
 - Hardware: HP OMEN 16 Slim, RTX 5060 with 8 GB of VRAM.
 - Speed matters most for dictation, without losing accuracy.
 - English first. Roman Urdu comes later.
-- Not decided: speech model, local language model, libraries and design.
+- Models, libraries and design: decided in `progress.md`, except the speech model, which the recordings will settle.
 
 ## What I learned and still want to learn
 **Covered:** digital audio, speech recognition, GPU inference, voice activity detection, instant-feeling transcription, threads and queues, Windows input, word error rate and latency percentiles, and language models.
