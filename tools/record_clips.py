@@ -10,6 +10,7 @@ your voice is private. Nothing is sent anywhere. You can stop at any time and ca
 """
 import argparse
 import sys
+import textwrap
 import wave
 from pathlib import Path
 
@@ -52,6 +53,13 @@ def problem_with(peak: int, seconds: float) -> str:
     return ""
 
 
+def card(number: int, total: int, text: str) -> str:
+    """The sentence to read, set apart so it cannot be missed."""
+    line = "=" * 70
+    sentence = textwrap.fill(text, width=66, initial_indent="  ", subsequent_indent="  ")
+    return f"\n\n{line}\n  CLIP {number} OF {total}. READ THIS OUT LOUD:\n\n{sentence}\n{line}\n"
+
+
 def save(path: Path, samples: bytes) -> None:
     """Write next to the final file and then rename, so a crash never leaves half a clip."""
     path.parent.mkdir(exist_ok=True)
@@ -69,14 +77,14 @@ def record(sd, np, mic: int | None):
     chunks = []
     with sd.InputStream(samplerate=RATE, channels=1, dtype="int16", device=mic,
                         callback=lambda data, *_: chunks.append(data.copy())):
-        input("  RECORDING. Press Enter when you finish. ")
+        input("  RECORDING NOW. Read the sentence above, then press Enter to stop. ")
     return np.concatenate(chunks) if chunks else np.zeros((0, 1), dtype="int16")
 
 
 def record_clip(sd, np, mic: int | None, path: Path) -> None:
     """Record one clip, again and again until the human keeps it."""
     while True:
-        input("  Press Enter to start. ")
+        input("  Press Enter, then start reading. ")
         audio = record(sd, np, mic)
         peak = int(np.abs(audio.astype("int32")).max()) if len(audio) else 0
         problem = problem_with(peak, len(audio) / RATE)
@@ -120,10 +128,10 @@ def main() -> int:
         print(error)
         return 1
     print(f"Microphone: {microphone}\nClips to record: {len(todo)} of {len(clips)}")
-    print("Read each line out loud, exactly as written, in your normal voice. Ctrl+C stops; finished clips are kept.")
+    print("Read exactly what is written, in your normal voice. Ctrl+C stops; finished clips are kept.")
     try:
         for number, clip_id in enumerate(todo, 1):
-            print(f"\n[{number}/{len(todo)}] {clip_id}\n\n  {clips[clip_id]}\n")
+            print(card(number, len(todo), clips[clip_id]))
             record_clip(sd, np, args.mic, OUT_DIR / f"{clip_id}.wav")
     except (KeyboardInterrupt, EOFError):
         print("\nStopped. Run the same command to carry on.")
