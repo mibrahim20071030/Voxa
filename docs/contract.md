@@ -86,7 +86,7 @@ class Recorder:                               # protocol; MicrophoneRecorder is 
     def start(self, on_audio: Callable[[np.ndarray], None], on_level: Callable[[float], None]) -> None   # level 0..1
     def stop(self) -> None
 ```
-Starting without a usable microphone raises `VoxaError`.
+Starting without a usable microphone raises `VoxaError`. `MicrophoneRecorder` calls its `on_lost`, which the controller sets, when no sound block has come for 2.5 s: the words so far are pasted, and the pill says what happened.
 
 `voxa/desktop.py`
 ```python
@@ -94,7 +94,7 @@ class Desktop:                                # protocol; WindowsDesktop is the 
     def foreground(self) -> Target
     def activate(self, target: Target) -> bool          # True only if target is now in front
     def press_paste(self) -> None; def press_enter(self) -> None
-    def selection(self, target: Target) -> str | None   # layer 6; None = none, or the app does not say
+    def selection(self, target: Target) -> str | None   # layer 6; None = none, or the app does not say. VoxaError = no answer in time
 class Clipboard:                              # protocol; WindowsClipboard is the real one
     def snapshot(self) -> object; def restore(self, snapshot: object) -> None
     def write_text(self, text: str) -> None; def read_text(self) -> str | None
@@ -106,6 +106,9 @@ def is_terminal(process: str) -> bool
 - VS Code's built-in terminal counts as a terminal. `foreground` checks where the focus is inside `Code.exe`, and when it cannot tell, sets `is_terminal=True`, the safe answer.
 - `activate` returns False for a window running as administrator, because Windows ignores simulated keys there.
 - `press_paste`, `press_enter` and the VS Code copy first wait, for a short time, until the shortcut's own keys are released. Otherwise Ctrl + V could become Windows + V. `press_paste` uses Ctrl + Shift + V in Alacritty and WezTerm.
+- After `activate`, `press_paste` and `press_enter` raise `OSError` and press nothing when another window has come to the front. `press_paste` also raises it when the app does not react for 3 s, because the old clipboard must not come back before the app has read the new one.
+- The hook takes the ordinary key that completes a shortcut, with its repeats and release, so the app in front never sees it. Modifier keys always pass.
+- `snapshot` reads text, files and HTML first and always, and other formats only within 0.5 s. `restore` skips a format that Windows refuses.
 - `write_text` marks the text so Windows clipboard history does not keep it.
 
 `voxa/paste.py`
@@ -116,6 +119,7 @@ def paste(text: str, target: Target, desktop, clipboard, *, press_enter: bool = 
 ```
 - Goes back to `target` first. If that fails: the text is left on the clipboard, nothing is pressed, result `COPIED`.
 - Otherwise: snapshot, write, paste, wait, restore, result `PASTED`. Restore only if the clipboard still holds our text, so something the user copied meanwhile survives.
+- A clipboard that cannot be saved does not stop the paste. Just before the paste, the window is checked again: another window means `COPIED`, and a terminal in the same window (VS Code) follows the terminal rule below. An `OSError` from `press_paste` means `COPIED` with the text left on the clipboard. A refused Enter is still `PASTED`.
 - For a terminal, trailing line breaks are removed first, also when the result is `COPIED`, because they could run a command. Line breaks inside the text stay. Enter is pressed only after `PASTED` and only when asked.
 
 `voxa/controller.py`
@@ -134,6 +138,9 @@ class Controller:
 - A `VoxaError` when recording starts ends in `FAILED` with its message.
 - An empty transcript goes back to `IDLE` and pastes nothing.
 - `DICTATE`: `clean(...)`, paste. `PROMPT`: cleaned text to `writer.prompt`; on `ModelError` paste the cleaned text instead. `WRITE`: `writer.write`; `EDIT`: `writer.edit`; on `ModelError` both go to `FAILED` with its message and paste nothing.
+- A dictation that is only a snippet's phrase is pasted as saved in `PROMPT` too, without asking the model.
+- The project's files are looked up in the background when recording starts (`ProjectFiles` in `voxa/text.py`). A paste waits for them at most 0.2 s, and else uses the names found last.
+- A text that cannot be pasted is saved in the history, and the message says so. Settings, words and snippets that cannot be read are used as last known.
 - `write` and `edit` get cleaned words too. A prompt that falls back to plain text is still saved as `PROMPT`. A `VoxaError` while working shows its own message.
 - After `cancel()`, the old job must not touch a recording started since: no paste, no save, no `live` call. No lock is held during a model call, so cancelling never freezes.
 - After a paste or a copy: `store.add_entry(...)` and mark the shortcut used. `PASTED` ends in `IDLE`, `COPIED` in `COPIED`. Any other exception ends in `FAILED` with a general message, never a crash.
@@ -287,14 +294,14 @@ class KeyStore:                               # Windows Credential Manager, serv
 - `Writer` reads `settings().writing_model` on every call. With `local`, no request goes to any host but 127.0.0.1, even if keys are saved and even if the local model fails. A cloud failure never switches to another provider.
 - A cloud model without a key raises `ModelError` that says to add one on the Models page. 401 and 403 say the key was refused, 429 says to wait or check the account's limits, `None` says it could not be reached. No message contains the key or the user's text.
 - Each call makes one request, plus exactly one retry, straight away, after 5xx or no answer. 429 is not retried, because waiting is what helps. The user's words and the highlighted text go in the user message, marked as text to work on, never in the system message.
-- Endpoints: Claude `POST https://api.anthropic.com/v1/messages`; Gemini `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` with the key in the `x-goog-api-key` header, never in the address; DeepSeek `POST https://api.deepseek.com/chat/completions`; llama-server `POST {base_url}/v1/chat/completions` with a Bearer token. The model's thinking is never pasted. A 400 from Gemini also says to check the key, because Google may answer a wrong key that way.
+- Endpoints: Claude `POST https://api.anthropic.com/v1/messages`; Gemini `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` with the key in the `x-goog-api-key` header, never in the address; DeepSeek `POST https://api.deepseek.com/chat/completions`; llama-server `POST {base_url}/v1/chat/completions` with a Bearer token. The model's thinking is never pasted. A 400 from Gemini also says to check the key, because Google may answer a wrong key that way. A 400 from Claude says the key must be made for one workspace, because Claude refuses a key for a whole organization that way.
 - `KeyStore.delete` checks that the key exists first; deleting a missing one does nothing.
-- Replies are stripped of quotes and code fences around the whole reply, and of a first line that starts like "Here is" or "Here's", ends with a colon and is followed by more text. An empty reply raises `ModelError`.
+- Replies are stripped of quotes and code fences around the whole reply, and of a first line that starts like "Here is" or "Here's", ends with a colon and is followed by more text. An empty reply raises `ModelError`. In `write`, a blank such as `[Date]` is taken out with the small words before it; the rest of the sentence stays.
 - `prompt` keeps the meaning, adds no requirement the user did not say, and answers nothing. Only file names that appear in the text are sent, never the whole list.
 
 ## Layer 6: voice editing
 
-`WindowsDesktop.selection` asks the app through Windows UI Automation. If the app does not answer and is VS Code, it may copy with Ctrl + C, restore the clipboard, and ignore the copy when VS Code marks it as made with nothing selected. It never sends Ctrl + C to a terminal, and gives up after 300 ms. A blank answer from the app counts as an answer, so nothing is copied. The decision lives in `voxa/selection.py`:
+`WindowsDesktop.selection` asks the app through Windows UI Automation. If the app does not answer and is VS Code, it may copy with Ctrl + C, restore the clipboard, and ignore the copy when VS Code marks it as made with nothing selected. It never sends Ctrl + C to a terminal, and gives up after 300 ms. No answer in time is an error the user sees, not "nothing highlighted", because new text would replace the highlight. A blank answer from the app counts as an answer, so nothing is copied. The decision lives in `voxa/selection.py`:
 ```python
 def read_selection(target: Target, automation: Callable[[], str | None], copy: Callable[[], str | None]) -> str | None
 ```

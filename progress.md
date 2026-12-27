@@ -117,27 +117,36 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - The human tried the installed app: dictation and prompt mode work well. They found that text typed in dark mode cannot be read.
 - Reviewed the code. 19 findings, each checked against the code. The human asked for all of them to be fixed.
 
-**Findings to fix** (a line gets "fixed" at the end when it is done)
-1. `paste.py`: a dictation is lost when another app holds the clipboard for half a second.
-2. `paste.py`: switching windows, or into VS Code's terminal, just before the paste puts the text there.
-3. `paste.py`: the old clipboard comes back after 0.4 s, so a frozen app could paste that instead.
-4. `selection.py`: an app that is slow to report the highlight makes Voxa write new text over it instead of editing.
-5. `writer.py`: taking out blanks such as `[Date]` can cut real words from the sentence.
-6. `app.py`: opening setup while recording cuts the dictation off.
-7. `controller.py`: a locked data file leaves Voxa on "Working" with the microphone on.
-8. `audio.py`: a microphone that disconnects while the user talks is not noticed.
-9. `controller.py`: prompt mode rewrites a saved snippet instead of pasting it exactly.
-10. `desktop.py`: a big copy, such as an Excel range, can come back incomplete.
-11. `paste.py`: a blocked automatic Enter makes a good paste look failed, and it is not saved.
-12. `shortcuts.py`: a shortcut with an ordinary key also reaches the app in front.
-13. `shortcut_editor.py`: leaving while changing a shortcut keeps the shortcuts paused everywhere.
-14. `setup_window.py`: minimizing setup on the microphone step does the same, and leaves the microphone on.
-15. `controller.py`: a slow project folder holds up every paste.
-16. `app.py`: when Windows refuses "Start with Windows", the installed app closes at every launch.
-17. `speech.py`: a blocked PyTorch file gives no clear message.
-18. `audio.py`: setup can crash when the Windows sound system does not run.
-19. `claude.py`: a key made for a whole organization fails with the wrong advice.
-20. Dark mode: typed text is black on black (found by the human).
+**Problems found, all fixed**
+1. `paste.py`: a dictation is lost when another app holds the clipboard for half a second. **Fix:** The words are pasted anyway, or else saved in the history with a message.
+2. `paste.py`: switching windows, or into VS Code's terminal, just before the paste puts the text there. **Fix:** The window, and the terminal inside VS Code, are checked again right before the keys are pressed. Another window means "Copied".
+3. `paste.py`: the old clipboard comes back after 0.4 s, so a frozen app could paste that instead. **Fix:** Voxa waits up to 3 s for the app to react. If it stays frozen, the new text stays on the clipboard.
+4. `selection.py`: an app that is slow to report the highlight makes Voxa write new text over it instead of editing. **Fix:** No answer in time is now a message ("let go of the keys and try again").
+5. `writer.py`: taking out blanks such as `[Date]` can cut real words from the sentence. **Fix:** Only the blank and the small words before it go.
+6. `app.py`: opening setup while recording cuts the dictation off. **Fix:** The dictation is finished and pasted first.
+7. `controller.py`: a locked data file leaves Voxa on "Working" with the microphone on. **Fix:** Showing the state can no longer stop the work. Settings that cannot be read are used as last known.
+8. `audio.py`: a microphone that disconnects while the user talks is not noticed. **Fix:** No sound for 2.5 s ends the recording: the words so far are pasted and the pill says why.
+9. `controller.py`: prompt mode rewrites a saved snippet instead of pasting it exactly. **Fix:** The snippet is pasted as saved, without the model.
+10. `desktop.py`: a big copy, such as an Excel range, can come back incomplete. **Fix:** Text, files and HTML are always saved first, and one refused format no longer loses the others.
+11. `paste.py`: a blocked automatic Enter makes a good paste look failed, and it is not saved. **Fix:** It counts as pasted, and is saved.
+12. `shortcuts.py`: a shortcut with an ordinary key also reaches the app in front. **Fix:** The app in front no longer sees that key.
+13. `shortcut_editor.py`: leaving while changing a shortcut keeps the shortcuts paused everywhere. **Fix:** The shortcuts work again as soon as the user is in another app.
+14. `setup_window.py`: minimizing setup on the microphone step does the same, and leaves the microphone on. **Fix:** Same fix, and the microphone goes off too.
+15. `controller.py`: a slow project folder holds up every paste. **Fix:** The names are looked up while the user talks, and the paste waits at most 0.2 s.
+16. `app.py`: when Windows refuses "Start with Windows", the installed app closes at every launch. **Fix:** It is logged, and Voxa opens.
+17. `speech.py`: a blocked PyTorch file gives no clear message. **Fix:** It says to install Voxa again, and the writing model still loads.
+18. `audio.py`: setup can crash when the Windows sound system does not run. **Fix:** It gives a plain message.
+19. `claude.py`: a key made for a whole organization fails with the wrong advice. **Fix:** It says that the key must be made for one workspace.
+20. Dark mode: typed text is black on black (found by the human). **Fix:** The text boxes had their color in a style sheet, which kept the old theme's color after a switch from light to dark. Now they take it from the window.
+
+**Decisions**
+- The human approved the two fixes that change how Voxa behaves (9 and 12).
+- One PR for all layers, not one per layer: the checks run the approved tests of all layers together, so a PR with one layer would fail. The commits of each layer stay on the branch.
+
+**Still open**
+- In VS Code, a copy that comes later than 0.3 s while VS Code is not frozen still counts as nothing highlighted.
+- Not tried by hand: a microphone that is unplugged, an app that freezes during a paste, and ordinary-key shortcuts in real apps. The tests use stand-ins for these.
+- The installed copy is the one from before these fixes, until the human runs a new installer.
 
 **Next session**
 - Walk through all the code with the human, layer by layer: what each file does, why it is built that way, and how the layers join. Also a plan for testing the app thoroughly.

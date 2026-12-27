@@ -63,6 +63,18 @@ def test_each_reason_for_not_opening_has_its_own_message(folder, fake_gpu, monke
             CohereTranscriber().load()
 
 
+def test_a_blocked_library_file_says_to_install_again(folder, monkeypatch):
+    class Blocked:
+        def find_spec(self, name, *_):
+            if name == "torch":
+                raise OSError("a file is blocked")
+
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [Blocked(), *sys.meta_path])
+    with pytest.raises(VoxaError, match="Install Voxa again"):
+        CohereTranscriber().load()
+
+
 @pytest.fixture
 def small_model(folder, fake_gpu, monkeypatch):
     """A transcriber whose model is opened and used without the real libraries. Returns it and what was opened."""
