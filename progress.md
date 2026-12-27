@@ -139,6 +139,9 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 19. `claude.py`: a key made for a whole organization fails with the wrong advice. **Fix:** It says that the key must be made for one workspace.
 20. Dark mode: typed text is black on black (found by the human). **Fix:** The text boxes had their color in a style sheet, which kept the old theme's color after a switch from light to dark. Now they take it from the window.
 
+**Pull request**
+- PR 2 holds all layers. GitHub's checks passed on their first run on Windows.
+
 **Decisions**
 - The human approved the two fixes that change how Voxa behaves (9 and 12).
 - One PR for all layers, not one per layer: the checks run the approved tests of all layers together, so a PR with one layer would fail. The commits of each layer stay on the branch.
@@ -147,6 +150,8 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - In VS Code, a copy that comes later than 0.3 s while VS Code is not frozen still counts as nothing highlighted.
 - Not tried by hand: a microphone that is unplugged, an app that freezes during a paste, and ordinary-key shortcuts in real apps. The tests use stand-ins for these.
 - The installed copy is the one from before these fixes, until the human runs a new installer.
+- The new installer is not built yet. What: the build was stopped while packing. Why: the laptop ran out of memory (0.1 of 15.4 GB free); with both models loaded, Voxa reserves about 8.2 GB. Fix: close Voxa from its icon near the clock, then run `ISCC.exe packaging\voxa.iss` again. `dist/Voxa/` already has the fixes, but the rebuilt app has not been started yet.
+- Look at how much memory Voxa keeps while nobody uses it.
 
 **Next session**
 - Walk through all the code with the human, layer by layer: what each file does, why it is built that way, and how the layers join. Also a plan for testing the app thoroughly.
