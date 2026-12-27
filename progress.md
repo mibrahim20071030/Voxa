@@ -94,7 +94,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - [x] Approve or change the app mockup.
 - [x] Record the voice test clips with `tools/record_clips.py` (it reads `benchmarks/recording_script.txt`).
 - [x] Compare the speech models and choose one.
-- [ ] Write the acceptance tests for all 7 layers (layers 1, 4, 5 and 6 done).
+- [x] Write the acceptance tests for all 7 layers.
 - [ ] The human approves `docs/contract.md` and the acceptance tests.
 - [ ] Build the layers and join them on `integration`.
 
@@ -134,6 +134,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 
 **Open**
 - Clip s01 is mostly silence and does not hold its sentence, so it is left out of the scores until it is recorded again (`tools/record_clips.py --redo s01`).
-- How Voxa runs the speech model: the small library (onnx-asr) supports Cohere only in version 0.14, which is not on PyPI yet. The official library works today but makes the app several GB larger.
+- How Voxa runs the speech model: the small library (onnx-asr) supports Cohere only in version 0.14, which is not on PyPI yet. Proposed: build with the official library now, which makes the app several GB larger, and switch to the small one before the installer if it is out by then.
 - `docs/contract.md` says how all the pieces connect. The human has not approved it yet.
-- Acceptance tests: layers 1, 4, 5 and 6 are written and pass against throwaway code (not in the repo). Layers 2, 3 and 7 are being written by test agents. The human has not approved any yet, and no app code exists.
+- Acceptance tests are written for all 7 layers and wait for the human's approval. No app code exists. All of them pass against throwaway code (not in the repo) except 6: 2 read the installer script, which does not exist yet, and 4 use the real speech model and skip until layer 2 is built.
+- Automatic tests cannot check these, so the human tries them in the real app: pasting in Claude Code, VS Code, a browser and Word, the Start menu staying closed, the pill not taking focus, and answering No when the uninstaller asks about history.

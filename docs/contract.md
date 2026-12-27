@@ -163,6 +163,10 @@ class LiveTranscriber:
 
 `benchmarks/compare_speech.py` scores models on the human's recordings. Target: 1 s from stop to paste, for short clips and one-minute clips.
 
+- `run` is given one job at a time and may do it at once; every job ends by itself. `feed` never raises and returns quickly. `finish` raises the model's error.
+- `CohereTranscriber()` and `SileroDetector()` need no arguments. Model files are in `data_folder() / "models"`. `load()` raises `VoxaError` when they are missing or damaged, and never downloads anything. `use_kernels=False` is needed on Windows with the official library.
+- The 4 acceptance tests that use the real model skip where the recordings, GPU or model files are missing. The lead checks that they really ran before layer 2 counts as done.
+
 ## Layer 3: the app
 
 `voxa/store.py` (SQLite, one file; safe to use from several threads)
@@ -185,12 +189,14 @@ class Stats: words: int; words_per_minute: int; minutes_saved: int; days: list[t
 - Newest words and snippets first. Adding a word or snippet phrase that exists (any case) raises `VoxaError`. Empty ones do too.
 - Unknown settings names raise `TypeError`. A damaged or unknown stored value falls back to its default.
 - Stats keep counts only, so deleting or purging history does not change them. `restore_entries` does not count words again.
+- All stats count only `DICTATE` and `PROMPT`, because the rest is text the user did not say. App shares are shares of words. The clock returns a time with a time zone. Each setting is stored on its own, so one damaged value cannot take the others with it.
+- Words, snippet phrases and snippet texts made only of spaces are refused.
 - `week` is today and the six days before it, in local time. `days` is always those seven days, oldest first, with 0 for empty days. `apps` holds whole percentages, largest first, adding up to 100 when there is any data.
-- `words_per_minute` = words / speaking minutes. `minutes_saved` = words / 40 minus speaking minutes, never below 0. Both rounded, and 0 without data. Only `DICTATE` and `PROMPT` count towards these two.
+- `words_per_minute` = words / speaking minutes. `minutes_saved` = words / 40 minus speaking minutes, never below 0. Both rounded, and 0 without data.
 
-`voxa/shortcut_rules.py`: `def problem_with(keys: tuple[str, ...], other: tuple[str, ...], claimed: Callable[[tuple[str, ...]], bool] = ...) -> str` returns "" when the keys can be saved. It refuses: fewer than two keys, no modifier, known Windows shortcuts (it names what they do), the other Voxa shortcut, a modifier-only shortcut that contains or is contained in the other one, and keys another app has claimed.
+`voxa/shortcut_rules.py`: `def problem_with(keys: tuple[str, ...], other: tuple[str, ...], claimed: Callable[[tuple[str, ...]], bool] = ...) -> str` returns "" when the keys can be saved. It refuses: fewer than two keys, no modifier, known Windows shortcuts (it names what they do), the other Voxa shortcut, a modifier-only shortcut that contains or is contained in the other one, and keys another app has claimed. A shortcut with an ordinary key may contain the other shortcut, because the two are told apart. Each message says the reason in plain words. Known Windows shortcuts: Ctrl with C copy, V paste, X cut, Z undo, Y redo, A select all, S save, F find, P print, N new, O open, W close, T new tab; Alt + Tab switch windows, Alt + F4 close; Windows with L lock, D desktop, E File Explorer, R Run, V clipboard history, Tab switch windows, I Settings, S search; Ctrl + Shift + Esc Task Manager; Ctrl + Alt + Delete.
 
-`voxa/autostart.py`: `def set_autostart(enabled: bool, command: str, registry=...) -> None`, in the current user's Run key, value name `Voxa`. `registry` has `set(name: str, value: str)` and `delete(name: str)`; deleting a missing value is not an error.
+`voxa/autostart.py`: `def set_autostart(enabled: bool, command: str, registry=...) -> None`, in the current user's Run key, value name `Voxa`. `registry` has `set(name: str, value: str)` and `delete(name: str)`; deleting a missing value is not an error (the registry raises `FileNotFoundError`).
 
 `voxa/ui/` (PySide6), following the approved mockup
 ```python
@@ -207,6 +213,7 @@ class Pill(QWidget):
 class Tray(QSystemTrayIcon):
     opened = Signal(); settings_opened = Signal(); quit_requested = Signal(); prompt_toggled = Signal(bool)
     def __init__(self, store: Store)                                        # contextMenu() actions: Open Voxa, Prompt mode, Settings, Quit Voxa
+    def refresh(self) -> None                                               # read prompt mode from the store again; `app.py` saves a change
 # setup_window.py
 class SetupWindow(QWidget):
     finished = Signal(bool)                                                 # False when skipped; both save setup_done=True
@@ -221,13 +228,15 @@ class Services:
     shortcut_problem: Callable[[tuple[str, ...], tuple[str, ...]], str]    # keys, the other shortcut
     shortcuts_changed: Callable[[], None]
     choose_folder: Callable[[], str]                  # "" when the user cancels
+    copy_text: Callable[[str], None]
 ```
 - Object names used by tests: `nav_home`, `nav_dictionary`, `nav_snippets`, `nav_stats`, `nav_models`, `nav_settings`, `history_search`, `mode_dictate`, `mode_prompt`, `shortcut_hints`, `undo_button`, `word_input`, `word_add`, `snippet_say`, `snippet_paste`, `snippet_save`, `model_local`, `model_claude`, `model_gemini`, `model_deepseek`, `api_key`, `api_key_save`, `theme_light`, `theme_dark`, `keep_7`, `keep_30`, `keep_0`, `toggle_<settings field>`, `shortcut_dictate`, `shortcut_write`, `shortcut_save`, `shortcut_cancel`, `shortcut_reset`, `pill_label`, `pill_cancel`, `setup_next`, `setup_back`, `setup_skip`, and per item `history_<id>`, `history_copy_<id>`, `history_delete_<id>`, `word_remove_<word>`, `snippet_remove_<say>`.
-- Toggles are checkable buttons and save at once. Clicking `shortcut_dictate` or `shortcut_write` starts listening for new keys; its method `capture(keys: tuple[str, ...])` is what the key listener calls. Nothing is saved until `shortcut_save`, which stays disabled while `shortcut_problem` returns text.
+- Toggles are checkable buttons and save at once. Clicking `shortcut_dictate` or `shortcut_write` starts listening for new keys; its method `capture(keys: tuple[str, ...])` is what the key listener calls. Nothing is saved until `shortcut_save`, which appears only when `shortcut_problem` returns "". `shortcut_reset` fills in the default keys, which are then saved the same way.
 - `api_key` hides what is typed, is emptied after saving, and never shows a saved key. Choosing a cloud model without a key shows the key field and keeps the current model until a key is saved.
-- `shortcut_hints` on Home shows only shortcuts not used yet, and is hidden once both are used.
+- `shortcut_hints` on Home shows only shortcuts not used yet, and is hidden once both are used. Finishing setup counts both as used; skipping it does not.
+- More object names: `stats_today`, `stats_week`, `stats_all`, `microphone`, `project_folder`, `history_clear`, `setup_again`, `snippet_edit_<say>`, `word_error`, `snippet_error`.
 - The pill never takes focus, stays on top, and is hidden when `IDLE`. Its label is `Dictate`, `Prompt`, `Write` or `Edit` while recording, `Working`, `Copied. Press Ctrl + V`, or the failure message.
-- Closing the main window hides it. Only Quit in the tray menu ends the app.
+- Closing the main window hides it. Only Quit in the tray menu ends the app, so `app.py` calls `setQuitOnLastWindowClosed(False)`.
 
 `voxa/app.py`: `def main() -> int` joins everything. The lead writes it.
 
@@ -293,6 +302,8 @@ Edited text replaces the highlight by pasting over it. In a terminal it is paste
 
 ## Layer 7: installer
 
+First launch shows the model download, then setup (`voxa/ui/download_window.py`, with progress, and a plain message and Try again when it fails).
+
 `voxa/downloads.py`
 ```python
 @dataclass(frozen=True)
@@ -302,9 +313,9 @@ def missing(files: list[ModelFile], folder: Path) -> list[ModelFile]
 def download(file: ModelFile, folder: Path, fetch: Fetch, on_progress: Callable[[int, int], None],     # done, total bytes
              free_space: Callable[[Path], int] = ...) -> Path
 ```
-- Downloads go to `<name>.part`, continue where they stopped, and are renamed only after the size and SHA-256 match. A wrong file is deleted and raises `VoxaError`. Only `https` addresses are allowed. Names with a path in them are refused. Too little disk space raises `VoxaError` before anything is downloaded.
+- Downloads go to `<name>.part`, continue where they stopped, and are renamed only after the size and SHA-256 match. A wrong file is deleted and raises `VoxaError`. Only `https` addresses are allowed. Names with a path in them are refused. A refused address or name, a lost connection and a server that sends too much all raise `VoxaError`. A lost or short download keeps its `.part` file. The real `fetch` refuses a redirect to an address that is not `https`. `download` creates the folder. Too little disk space for the bytes still needed raises `VoxaError` before anything is downloaded.
 
-`voxa/paths.py`: `def data_folder() -> Path` is `%LOCALAPPDATA%\Voxa`. `voxa/single.py`: a second start shows the first window instead.
+`voxa/paths.py` (written by the lead before the build, because other layers need it): `def data_folder() -> Path` is `%LOCALAPPDATA%\Voxa`. `voxa/single.py`: `def claim(name: str, on_second_start: Callable[[], None]) -> bool` is False when Voxa already runs, after telling that one to show its window.
 `packaging/voxa.spec` (PyInstaller, one folder) and `packaging/voxa.iss` (Inno Setup, per user, no administrator rights). Uninstalling asks before removing history and models.
 
 ## Who builds what
@@ -315,11 +326,11 @@ def download(file: ModelFile, folder: Path, fetch: Fetch, on_progress: Callable[
 | 1b | `audio.py`, `desktop.py`, `paste.py` | same |
 | 1c | `controller.py` | same |
 | 2 | `speech.py`, `live.py` | `test_layer2_speed.py` |
-| 3a | `store.py`, `shortcut_rules.py`, `autostart.py` | `test_layer3_app.py` |
-| 3b | `ui/` | same |
+| 3a | `store.py`, `shortcut_rules.py`, `autostart.py` | `test_layer3_store.py` |
+| 3b | `ui/` | `test_layer3_app.py` |
 | 4 | `text.py` | `test_layer4_text.py` |
 | 5 | `writing/`, `keys.py` | `test_layer5_writing.py` |
 | 6 | `selection.py`, `WindowsDesktop.selection` | `test_layer6_editing.py` |
-| 7 | `downloads.py`, `paths.py`, `single.py`, `packaging/` | `test_layer7_installer.py` |
+| 7 | `downloads.py`, `single.py`, `ui/download_window.py`, `packaging/` | `test_layer7_installer.py` |
 
 Layers 1 to 5 are built at the same time. 6 follows 1 and 5, and 7 comes last.
