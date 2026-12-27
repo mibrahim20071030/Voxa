@@ -111,6 +111,37 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 ## YYYY-MM-DD — Session N: short title
 -->
 
+## 2026-12-27 — Session 3: code review and fixes
+
+**Done**
+- The human tried the installed app: dictation and prompt mode work well. They found that text typed in dark mode cannot be read.
+- Reviewed the code. 19 findings, each checked against the code. The human asked for all of them to be fixed.
+
+**Findings to fix** (a line gets "fixed" at the end when it is done)
+1. `paste.py`: a dictation is lost when another app holds the clipboard for half a second.
+2. `paste.py`: switching windows, or into VS Code's terminal, just before the paste puts the text there.
+3. `paste.py`: the old clipboard comes back after 0.4 s, so a frozen app could paste that instead.
+4. `selection.py`: an app that is slow to report the highlight makes Voxa write new text over it instead of editing.
+5. `writer.py`: taking out blanks such as `[Date]` can cut real words from the sentence.
+6. `app.py`: opening setup while recording cuts the dictation off.
+7. `controller.py`: a locked data file leaves Voxa on "Working" with the microphone on.
+8. `audio.py`: a microphone that disconnects while the user talks is not noticed.
+9. `controller.py`: prompt mode rewrites a saved snippet instead of pasting it exactly.
+10. `desktop.py`: a big copy, such as an Excel range, can come back incomplete.
+11. `paste.py`: a blocked automatic Enter makes a good paste look failed, and it is not saved.
+12. `shortcuts.py`: a shortcut with an ordinary key also reaches the app in front.
+13. `shortcut_editor.py`: leaving while changing a shortcut keeps the shortcuts paused everywhere.
+14. `setup_window.py`: minimizing setup on the microphone step does the same, and leaves the microphone on.
+15. `controller.py`: a slow project folder holds up every paste.
+16. `app.py`: when Windows refuses "Start with Windows", the installed app closes at every launch.
+17. `speech.py`: a blocked PyTorch file gives no clear message.
+18. `audio.py`: setup can crash when the Windows sound system does not run.
+19. `claude.py`: a key made for a whole organization fails with the wrong advice.
+20. Dark mode: typed text is black on black (found by the human).
+
+**Next session**
+- Walk through all the code with the human, layer by layer: what each file does, why it is built that way, and how the layers join. Also a plan for testing the app thoroughly.
+
 ## 2026-12-27 — Session 2: all 7 layers joined into one app
 
 **Done**
