@@ -70,7 +70,7 @@ class ShortcutMatcher:
 class KeyboardHook:                                                # Windows only, thin
     def __init__(self, matcher, on_action: Callable[[str], None], on_escape: Callable[[], None])
     def start(self) -> None; def stop(self) -> None
-    recording: bool                                                # Esc is taken only while True
+    active: bool                                                   # recording or working; Esc is taken only while True
 ```
 - Physical key names: `Left Ctrl`, `Right Ctrl`, `Left Shift`, `Right Shift`, `Left Alt`, `Right Alt`, `Left Windows`, `Right Windows`, and `A`, `1`, `F5`, `Space` and so on.
 - In a shortcut, `Shift` and `Windows` match either side. `Alt` matches only `Left Alt`, because AltGr on many keyboards arrives as Left Ctrl + Right Alt.
@@ -78,6 +78,7 @@ class KeyboardHook:                                                # Windows onl
 - A shortcut with an ordinary key fires when that key goes down with exactly the other keys held.
 - One press fires once. Key repeat fires nothing more. After firing, all keys must be released before anything can fire again.
 - The hook sends a harmless unassigned key before a modifier-only release, so the Start menu, menu bars and the keyboard language do not react.
+- The hook ignores simulated key presses, including Voxa's own. If a key looks held but Windows says it is not (after the lock screen or an administrator prompt), the hook starts again with nothing held.
 
 `voxa/audio.py`
 ```python
@@ -102,6 +103,9 @@ def is_terminal(process: str) -> bool
 ```
 - `app_name`: a terminal whose title contains "claude" (any case) is `Claude Code`, another terminal is `Terminal`; `WINWORD.EXE` is `Word`; `Code.exe` is `VS Code`; Chrome, Edge, Firefox and Brave are `Browser`; anything else is the process name without `.exe`.
 - Terminals: `WindowsTerminal.exe`, `powershell.exe`, `pwsh.exe`, `cmd.exe`, `conhost.exe`, `OpenConsole.exe`, `wezterm-gui.exe`, `alacritty.exe`. Process names compare without case.
+- VS Code's built-in terminal counts as a terminal. `foreground` checks where the focus is inside `Code.exe`, and when it cannot tell, sets `is_terminal=True`, the safe answer.
+- `activate` returns False for a window running as administrator, because Windows ignores simulated keys there.
+- `press_paste`, `press_enter` and the VS Code copy first wait, for a short time, until the shortcut's own keys are released. Otherwise Ctrl + V could become Windows + V. `press_paste` uses Ctrl + Shift + V in Alacritty and WezTerm.
 - `write_text` marks the text so Windows clipboard history does not keep it.
 
 `voxa/paste.py`
@@ -112,7 +116,7 @@ def paste(text: str, target: Target, desktop, clipboard, *, press_enter: bool = 
 ```
 - Goes back to `target` first. If that fails: the text is left on the clipboard, nothing is pressed, result `COPIED`.
 - Otherwise: snapshot, write, paste, wait, restore, result `PASTED`. Restore only if the clipboard still holds our text, so something the user copied meanwhile survives.
-- For a terminal, trailing line breaks are removed first, because they could run a command. Enter is pressed only after `PASTED` and only when asked.
+- For a terminal, trailing line breaks are removed first, also when the result is `COPIED`, because they could run a command. Line breaks inside the text stay. Enter is pressed only after `PASTED` and only when asked.
 
 `voxa/controller.py`
 ```python
@@ -130,6 +134,8 @@ class Controller:
 - A `VoxaError` when recording starts ends in `FAILED` with its message.
 - An empty transcript goes back to `IDLE` and pastes nothing.
 - `DICTATE`: `clean(...)`, paste. `PROMPT`: cleaned text to `writer.prompt`; on `ModelError` paste the cleaned text instead. `WRITE`: `writer.write`; `EDIT`: `writer.edit`; on `ModelError` both go to `FAILED` with its message and paste nothing.
+- `write` and `edit` get cleaned words too. A prompt that falls back to plain text is still saved as `PROMPT`. A `VoxaError` while working shows its own message.
+- After `cancel()`, the old job must not touch a recording started since: no paste, no save, no `live` call. No lock is held during a model call, so cancelling never freezes.
 - After a paste or a copy: `store.add_entry(...)` and mark the shortcut used. `PASTED` ends in `IDLE`, `COPIED` in `COPIED`. Any other exception ends in `FAILED` with a general message, never a crash.
 
 ## Layer 2: speed and accuracy
@@ -237,11 +243,12 @@ def project_files(folder: str, limit: int = 5000) -> list[str]
 def clean(text: str, *, exact: bool, words: list[str], snippets: list[Snippet], files: list[str]) -> str
 ```
 - `remove_fillers` removes um, uh, erm and their longer spellings, with the commas around them, and repairs spacing and the capital at the start of a sentence. It never touches real words ("umbrella", "like", "so", "well"), and keeps an immediately repeated word ("that that").
-- `apply_dictionary` replaces whole words only: a match that ignores case, spaces, hyphens and number words ("pyside six" becomes `PySide6`), or a close misspelling of a word with at least five letters ("claude coe" becomes `Claude Code`). An ordinary English word is never replaced by a close match.
+- `apply_dictionary` replaces whole words only: a match that ignores case, spaces, hyphens and number words ("pyside six" becomes `PySide6`), or a close misspelling of a word with at least five letters ("claude coe" becomes `Claude Code`). An ordinary English word is never replaced by a close match, and neither is a phrase made only of ordinary words. The word list ships with the app. Matches never cross the end of a sentence.
+- A file name is only replaced when its extension was said or written. The longest name that fits wins.
 - `match_snippet` matches only when the whole dictation is the phrase, ignoring case and end punctuation, so ordinary sentences never expand.
 - `fix_file_names` turns spoken or half-written names into real ones: "test underscore checks dot py", "test checks.py" and "test_checks.py" all become `test_checks.py`. When two files fit, the text stays as it was.
-- `project_files` skips hidden folders, `.venv`, `node_modules`, `__pycache__`, `dist` and `build`, does not follow links out of the folder, and returns `[]` for a missing folder.
-- `clean` order: snippet (returned as saved), fillers, dictionary, file names. `exact=True` keeps fillers but still does the rest. All of it takes under 50 ms for a one-minute dictation with 500 words in the dictionary and 5,000 files.
+- `project_files` skips hidden folders, `.venv`, `node_modules`, `__pycache__`, `dist` and `build`, does not follow folder links (Windows junctions too, which `os.walk` does follow), returns bare names without repeats, and returns `[]` for a missing folder or an empty name.
+- `clean` order: snippet (returned as saved, also when an um was said around the phrase), fillers, dictionary, file names. `exact=True` keeps fillers but still does the rest. All of it takes under 50 ms for a one-minute dictation with 500 words in the dictionary and 5,000 files.
 
 ## Layer 5: prompt and write modes
 
@@ -251,7 +258,9 @@ def clean(text: str, *, exact: bool, words: list[str], snippets: list[Snippet], 
 class LanguageModel:                          # protocol
     def complete(self, system: str, user: str) -> str            # raises ModelError
 Post = Callable[[str, dict[str, str], dict, float], dict]        # url, headers, body, timeout -> JSON reply
-class HttpError(Exception): status: int | None                   # None = no answer or a time-out
+class HttpError(Exception):                                      # its text never holds the key or the user's words
+    def __init__(self, status: int | None)                       # .status; None = no answer or a time-out
+def post_json(url: str, headers: dict[str, str], body: dict, timeout: float) -> dict     # the real Post; refuses redirects
 # local.py, claude.py, gemini.py, deepseek.py
 class LocalModel:    def __init__(self, base_url: str, token: str, post: Post)
 class ClaudeModel:   def __init__(self, key: str, post: Post)     # GeminiModel and DeepSeekModel are the same
@@ -268,13 +277,15 @@ class KeyStore:                               # Windows Credential Manager, serv
 ```
 - `Writer` reads `settings().writing_model` on every call. With `local`, no request goes to any host but 127.0.0.1, even if keys are saved and even if the local model fails. A cloud failure never switches to another provider.
 - A cloud model without a key raises `ModelError` that says to add one on the Models page. 401 and 403 say the key was refused, 429 says to wait or check the account's limits, `None` says it could not be reached. No message contains the key or the user's text.
-- Each call makes one request, plus at most one retry after 429, 5xx or no answer. The user's words and the highlighted text go in the user message, marked as text to work on, never in the system message.
-- Replies are stripped of surrounding quotes, code fences and lead-ins such as "Here is". An empty reply raises `ModelError`.
+- Each call makes one request, plus exactly one retry, straight away, after 5xx or no answer. 429 is not retried, because waiting is what helps. The user's words and the highlighted text go in the user message, marked as text to work on, never in the system message.
+- Endpoints: Claude `POST https://api.anthropic.com/v1/messages`; Gemini `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` with the key in the `x-goog-api-key` header, never in the address; DeepSeek `POST https://api.deepseek.com/chat/completions`; llama-server `POST {base_url}/v1/chat/completions` with a Bearer token. The model's thinking is never pasted. A 400 from Gemini also says to check the key, because Google may answer a wrong key that way.
+- `KeyStore.delete` checks that the key exists first; deleting a missing one does nothing.
+- Replies are stripped of quotes and code fences around the whole reply, and of a first line that starts like "Here is" or "Here's", ends with a colon and is followed by more text. An empty reply raises `ModelError`.
 - `prompt` keeps the meaning, adds no requirement the user did not say, and answers nothing. Only file names that appear in the text are sent, never the whole list.
 
 ## Layer 6: voice editing
 
-`WindowsDesktop.selection` asks the app through Windows UI Automation. If the app does not answer and is VS Code, it may copy with Ctrl + C, restore the clipboard, and ignore the copy when VS Code marks it as made with nothing selected. It never sends Ctrl + C to a terminal, and gives up after 300 ms. The decision lives in `voxa/selection.py`:
+`WindowsDesktop.selection` asks the app through Windows UI Automation. If the app does not answer and is VS Code, it may copy with Ctrl + C, restore the clipboard, and ignore the copy when VS Code marks it as made with nothing selected. It never sends Ctrl + C to a terminal, and gives up after 300 ms. A blank answer from the app counts as an answer, so nothing is copied. The decision lives in `voxa/selection.py`:
 ```python
 def read_selection(target: Target, automation: Callable[[], str | None], copy: Callable[[], str | None]) -> str | None
 ```

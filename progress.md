@@ -93,6 +93,10 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - [x] After that first CI run, add the `main` ruleset on GitHub.
 - [x] Approve or change the app mockup.
 - [x] Record the voice test clips with `tools/record_clips.py` (it reads `benchmarks/recording_script.txt`).
+- [x] Compare the speech models and choose one.
+- [ ] Write the acceptance tests for all 7 layers (layers 1, 4, 5 and 6 done).
+- [ ] The human approves `docs/contract.md` and the acceptance tests.
+- [ ] Build the layers and join them on `integration`.
 
 ## What is left
 
@@ -122,6 +126,8 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - Build all the layers with subagents after the decisions, instead of one at a time.
 
 **Problems**
+- The plan would have let Voxa press Ctrl + C in VS Code's built-in terminal, which could stop a running Claude Code, because Windows reports that terminal as plain VS Code. Fixed in the contract: Voxa checks where the focus is inside VS Code, and treats it as a terminal when it cannot tell.
+- The lint wanted a different import order before and after the `voxa` folder exists, which would have forced a change to approved tests. Fixed by naming `voxa` as our own package in `ruff.toml`.
 - Cohere crashed while loading in the test. Its library switched on an optional add-on that needs a package not available on Windows. Fixed by turning the add-on off (`use_kernels=False`).
 - The code review found that the secret scan did not know Claude, Gemini or DeepSeek keys, so a real key could have been committed with every check passing. The scan only had patterns for AWS, Postgres and private keys. Fixed by adding patterns for the three providers and blocking any filled-in value for their key names.
 - The review also found that voice recordings were ignored only in two folders at the repo root, so a clip saved elsewhere could have been committed. Fixed by ignoring audio files everywhere and making the scan block them. `tests/test_checks.py` covers both fixes.
@@ -130,3 +136,4 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - Clip s01 is mostly silence and does not hold its sentence, so it is left out of the scores until it is recorded again (`tools/record_clips.py --redo s01`).
 - How Voxa runs the speech model: the small library (onnx-asr) supports Cohere only in version 0.14, which is not on PyPI yet. The official library works today but makes the app several GB larger.
 - `docs/contract.md` says how all the pieces connect. The human has not approved it yet.
+- Acceptance tests: layers 1, 4, 5 and 6 are written and pass against throwaway code (not in the repo). Layers 2, 3 and 7 are being written by test agents. The human has not approved any yet, and no app code exists.
