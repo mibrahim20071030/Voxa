@@ -126,6 +126,8 @@ class Controller:
 - Idle, `COPIED` or `FAILED` + an action: remember `desktop.foreground()`, start recording. `dictate` is `PROMPT` when `settings.prompt_mode`, else `DICTATE`. `write` is `EDIT` when `desktop.selection(target)` has text that is not only spaces, else `WRITE`.
 - Recording + any action: stop, go to `WORKING`, and give the rest to `run` (a background thread in the app, a direct call in tests).
 - Working + an action: ignored. `cancel()` while recording or working: nothing is pasted or saved, back to `IDLE`.
+- `recorder` audio goes to `live.feed` and `live` has the `LiveTranscriber` methods. File names come from `project_files(settings.project_folder)`. The entry's seconds are the recording time from `clock`, which returns seconds as a float.
+- A `VoxaError` when recording starts ends in `FAILED` with its message.
 - An empty transcript goes back to `IDLE` and pastes nothing.
 - `DICTATE`: `clean(...)`, paste. `PROMPT`: cleaned text to `writer.prompt`; on `ModelError` paste the cleaned text instead. `WRITE`: `writer.write`; `EDIT`: `writer.edit`; on `ModelError` both go to `FAILED` with its message and paste nothing.
 - After a paste or a copy: `store.add_entry(...)` and mark the shortcut used. `PASTED` ends in `IDLE`, `COPIED` in `COPIED`. Any other exception ends in `FAILED` with a general message, never a crash.
@@ -182,18 +184,42 @@ class Stats: words: int; words_per_minute: int; minutes_saved: int; days: list[t
 
 `voxa/shortcut_rules.py`: `def problem_with(keys: tuple[str, ...], other: tuple[str, ...], claimed: Callable[[tuple[str, ...]], bool] = ...) -> str` returns "" when the keys can be saved. It refuses: fewer than two keys, no modifier, known Windows shortcuts (it names what they do), the other Voxa shortcut, a modifier-only shortcut that contains or is contained in the other one, and keys another app has claimed.
 
-`voxa/autostart.py`: `def set_autostart(enabled: bool, command: str, registry=...) -> None`, in the current user's Run key, value name `Voxa`.
+`voxa/autostart.py`: `def set_autostart(enabled: bool, command: str, registry=...) -> None`, in the current user's Run key, value name `Voxa`. `registry` has `set(name: str, value: str)` and `delete(name: str)`; deleting a missing value is not an error.
 
 `voxa/ui/` (PySide6), following the approved mockup
 ```python
-class MainWindow(QMainWindow): def __init__(self, store, services: Services)
-class Pill(QWidget):           def show_state(self, state: State) -> None; def set_level(self, level: float) -> None; cancelled = Signal()
-class Tray(QSystemTrayIcon):   opened, settings_opened, quit_requested = Signal(); prompt_toggled = Signal(bool)
-class SetupWindow(QWidget):    finished = Signal(bool)                # False when skipped
+# main_window.py
+class MainWindow(QMainWindow):
+    def __init__(self, store: Store, services: Services)
+    def show_page(self, name: str) -> None; def current_page(self) -> str   # "home", "dictionary", "snippets", "stats", "models", "settings"
+    def refresh(self) -> None                                               # read the store again, for example after a dictation
+# pill.py
+class Pill(QWidget):
+    cancelled = Signal()
+    def __init__(self); def show_state(self, state: State) -> None; def set_level(self, level: float) -> None
+# tray.py
+class Tray(QSystemTrayIcon):
+    opened = Signal(); settings_opened = Signal(); quit_requested = Signal(); prompt_toggled = Signal(bool)
+    def __init__(self, store: Store)                                        # contextMenu() actions: Open Voxa, Prompt mode, Settings, Quit Voxa
+# setup_window.py
+class SetupWindow(QWidget):
+    finished = Signal(bool)                                                 # False when skipped; both save setup_done=True
+    def __init__(self, store: Store, services: Services); def step(self) -> int   # 0 microphone, 1 practice dictation, 2 practice write
+# services.py
 @dataclass
-class Services: microphones, save_key, has_key, set_autostart, shortcut_problem, choose_folder, shortcuts_changed   # callables
+class Services:
+    microphones: Callable[[], list[str]]
+    has_key: Callable[[str], bool]                    # provider
+    save_key: Callable[[str, str], None]              # provider, key
+    set_autostart: Callable[[bool], None]
+    shortcut_problem: Callable[[tuple[str, ...], tuple[str, ...]], str]    # keys, the other shortcut
+    shortcuts_changed: Callable[[], None]
+    choose_folder: Callable[[], str]                  # "" when the user cancels
 ```
-- Object names used by tests: `nav_home`, `nav_dictionary`, `nav_snippets`, `nav_stats`, `nav_models`, `nav_settings`, `history_search`, `mode_dictate`, `mode_prompt`, `shortcut_hints`, `undo_button`, `word_input`, `word_add`, `snippet_say`, `snippet_paste`, `snippet_save`, `model_local`, `model_claude`, `model_gemini`, `model_deepseek`, `api_key`, `api_key_save`, `theme_light`, `theme_dark`, `keep_7`, `keep_30`, `keep_0`, `toggle_<settings field>`, `shortcut_dictate`, `shortcut_write`, `shortcut_save`, `shortcut_cancel`, `shortcut_reset`, `pill_label`, `pill_cancel`, `setup_next`, `setup_back`, `setup_skip`.
+- Object names used by tests: `nav_home`, `nav_dictionary`, `nav_snippets`, `nav_stats`, `nav_models`, `nav_settings`, `history_search`, `mode_dictate`, `mode_prompt`, `shortcut_hints`, `undo_button`, `word_input`, `word_add`, `snippet_say`, `snippet_paste`, `snippet_save`, `model_local`, `model_claude`, `model_gemini`, `model_deepseek`, `api_key`, `api_key_save`, `theme_light`, `theme_dark`, `keep_7`, `keep_30`, `keep_0`, `toggle_<settings field>`, `shortcut_dictate`, `shortcut_write`, `shortcut_save`, `shortcut_cancel`, `shortcut_reset`, `pill_label`, `pill_cancel`, `setup_next`, `setup_back`, `setup_skip`, and per item `history_<id>`, `history_copy_<id>`, `history_delete_<id>`, `word_remove_<word>`, `snippet_remove_<say>`.
+- Toggles are checkable buttons and save at once. Clicking `shortcut_dictate` or `shortcut_write` starts listening for new keys; its method `capture(keys: tuple[str, ...])` is what the key listener calls. Nothing is saved until `shortcut_save`, which stays disabled while `shortcut_problem` returns text.
+- `api_key` hides what is typed, is emptied after saving, and never shows a saved key. Choosing a cloud model without a key shows the key field and keeps the current model until a key is saved.
+- `shortcut_hints` on Home shows only shortcuts not used yet, and is hidden once both are used.
 - The pill never takes focus, stays on top, and is hidden when `IDLE`. Its label is `Dictate`, `Prompt`, `Write` or `Edit` while recording, `Working`, `Copied. Press Ctrl + V`, or the failure message.
 - Closing the main window hides it. Only Quit in the tray menu ends the app.
 
@@ -232,11 +258,12 @@ class ClaudeModel:   def __init__(self, key: str, post: Post)     # GeminiModel 
 # server.py (Windows, thin): starts llama.cpp's llama-server on 127.0.0.1 with a random port and token, and stops it with the app
 # writer.py
 class Writer:
-    def __init__(self, store, keys: KeyStore, local: Callable[[], LanguageModel], post: Post)
+    def __init__(self, store: Store, keys: KeyStore, local: Callable[[], LanguageModel], post: Post)
     def prompt(self, text: str, files: list[str]) -> str; def write(self, request: str) -> str
     def edit(self, selected: str, instruction: str) -> str
 # voxa/keys.py
 class KeyStore:                               # Windows Credential Manager, service name "Voxa"
+    def __init__(self, backend=None)          # backend has the `keyring` package's get_password, set_password, delete_password
     def get(self, provider: str) -> str | None; def set(self, provider: str, key: str) -> None; def delete(self, provider: str) -> None
 ```
 - `Writer` reads `settings().writing_model` on every call. With `local`, no request goes to any host but 127.0.0.1, even if keys are saved and even if the local model fails. A cloud failure never switches to another provider.
@@ -261,7 +288,8 @@ Edited text replaces the highlight by pasting over it. In a terminal it is paste
 class ModelFile: name: str; url: str; size: int; sha256: str
 Fetch = Callable[[str, int], Iterator[bytes]]                    # url, first byte -> the bytes from there
 def missing(files: list[ModelFile], folder: Path) -> list[ModelFile]
-def download(file: ModelFile, folder: Path, fetch: Fetch, on_progress: Callable[[int, int], None]) -> Path
+def download(file: ModelFile, folder: Path, fetch: Fetch, on_progress: Callable[[int, int], None],     # done, total bytes
+             free_space: Callable[[Path], int] = ...) -> Path
 ```
 - Downloads go to `<name>.part`, continue where they stopped, and are renamed only after the size and SHA-256 match. A wrong file is deleted and raises `VoxaError`. Only `https` addresses are allowed. Names with a path in them are refused. Too little disk space raises `VoxaError` before anything is downloaded.
 
