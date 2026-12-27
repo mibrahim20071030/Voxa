@@ -46,7 +46,7 @@ The human chose to decide everything first and then build all the layers with su
 | Removing ums | Fixed rules | Instant, and cannot reword | A language model |
 | Learned words | Added by hand on the Dictionary page | Learning automatically would mean reading other apps | Automatic learning |
 | Model failure | Prompt mode pastes the plain transcript; write and edit modes show an error and paste nothing | Pasting a spoken request would not help | Failing silently |
-| Look | Full app window in the style of Wispr Flow with its own design (Home, Dictionary, Snippets, Models, Settings), and a small dark pill at the bottom center with a live wave | The human's choice | |
+| Look | Full app window with its own design: a left sidebar (Home, Dictionary, Snippets, Models, Settings) and light and dark themes, switched in Settings, with an orange accent. A small dark pill at the bottom center shows a live wave and the mode. | The human's choice. Show information only when the user looks for it, and make it easy to find | Top tabs; teal, blue and plum themes |
 | Installer | PyInstaller and Inno Setup, unsigned, with models downloaded on first launch | Smaller installer, free | A paid signing certificate |
 
 ### Layer N plan
