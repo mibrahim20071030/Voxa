@@ -158,14 +158,18 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - The pill lost its shape and place the first time it appeared on the other screen. Why: the screens have different scaling (100% and 125%), and Windows resizes a window that arrives from another scaling after Voxa had set its size. Fix: the hidden pill moves to the right screen first, and gets its size there. Checked by switching between both real screens.
 - The writing model then made that edit right in 12 of 12 tries (three wordings, two kinds of `print` line). The speed and accuracy tests with the real recordings pass too.
 
+**Testing with real apps**
+- Added `docs/test-plan.md` (part 1 by command, part 2 for the human) and `benchmarks/real_apps.py`, which pastes into real test windows of Edge, VS Code, Word and a terminal.
+- It found one more problem. What: the first edit in a browser or VS Code that was just opened could write new text over the highlight. Why: such an app first shows Windows only an empty frame, and Voxa took that for "nothing highlighted". Fix: Voxa asks again for 0.2 s, and then says to try again. All 13 checks pass now.
+
 **Next session**
-1. Walk through the code with the human, one layer at a time, starting with layer 1 (`shortcuts.py`, `audio.py`, `desktop.py`, `paste.py`, `controller.py`): what each file does, why it is built that way, how the layers join, and a few questions at the end. Write each one with the walkthrough skill in `docs/walkthroughs/` and make its PDF. None exist yet.
-2. Give the human a plan for testing the app thoroughly.
-3. Try editing highlighted code in VS Code again with the new version.
-4. Look at how much memory Voxa keeps while nobody uses it.
+1. Teach the human the whole project, starting with the architecture (the parts, the threads, and the way from a key press to the paste), then one layer at a time with its files, why they are built that way, and a few questions at the end. Write each layer with the walkthrough skill in `docs/walkthroughs/` and make its PDF. None exist yet.
+2. Go through what the human found with part 2 of the test plan.
+3. Look at how much memory Voxa keeps while nobody uses it (it reserves about 8 GB with both models).
 
 **Where things are**
-- All layers are on `main`. This log entry and the last two fixes come with the pull request from `fix-vscode-edit-and-pill`.
+- All layers and the fixes up to PR 3 are on `main`. The first-edit fix, the test plan and this entry are on the branch `test-plan`.
+- The installer from 10:45 on 2026-12-27 has everything but the first-edit fix.
 - The installer is `dist/Voxa-Setup-0.1.0.exe` (not in git). The old build folders, test setups and layer branches were deleted with the human's approval. `dist/Voxa/` must be built again before the next installer.
 
 ## 2026-12-27 — Session 2: all 7 layers joined into one app

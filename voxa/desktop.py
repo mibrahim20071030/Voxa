@@ -274,9 +274,12 @@ class Automation:
         answer: queue.SimpleQueue = queue.SimpleQueue()
         self._questions.put((question, answer, time.monotonic() + limit_s))
         try:
-            return answer.get(timeout=limit_s)
+            found = answer.get(timeout=limit_s)
         except queue.Empty:
             raise TimeoutError from None
+        if isinstance(found, TimeoutError):
+            raise found
+        return found
 
     def _start(self) -> None:
         with self._lock:
@@ -290,6 +293,8 @@ class Automation:
             question, answer, too_late = self._questions.get()
             try:
                 answer.put(question(library) if library and time.monotonic() < too_late else None)
+            except TimeoutError as error:
+                answer.put(error)
             except Exception as error:  # noqa: BLE001
                 log.info("UI Automation did not answer: %s", type(error).__name__)
                 answer.put(None)
@@ -320,9 +325,22 @@ def in_vs_code_terminal(class_names: Iterable[str]) -> bool | None:
     return None
 
 
+def _focused_control(library):
+    """What has the focus. A browser or VS Code that was just opened first shows only its empty outer frame.
+
+    The question itself makes it prepare the rest, which takes a moment.
+    """
+    for _ in range(READY_TRIES):
+        control = library.GetFocusedControl()
+        if not control or control.ClassName != _CHROMIUM_FRAME:
+            return control
+        time.sleep(READY_PAUSE_S)
+    raise TimeoutError("the app is not ready to answer")
+
+
 def _focus_class_names(library, process_id: int) -> list[str]:
     """The class names of the focused control and what it sits in. Empty when another app has the focus."""
-    control, names = library.GetFocusedControl(), []
+    control, names = _focused_control(library), []
     if not control or control.ProcessId != process_id:
         return names
     while control and len(names) < 12:
@@ -333,12 +351,14 @@ def _focus_class_names(library, process_id: int) -> list[str]:
     return names
 
 
+_CHROMIUM_FRAME = "View"
+READY_TRIES, READY_PAUSE_S = 10, 0.02
 TEXT_PARENTS = 5  # how far out to look when the focused control itself has no text
 
 
 def _highlighted(library, process_id: int) -> str | None:
     """The highlighted text where the focus is. "" means nothing is highlighted, None that the app does not say."""
-    control = library.GetFocusedControl()
+    control = _focused_control(library)
     for _ in range(1 + TEXT_PARENTS):
         if not control or control.ProcessId != process_id:
             return None
