@@ -219,3 +219,33 @@ def test_an_edit_keeps_quotes_and_fences_that_were_highlighted(selected, reply):
 
 def test_an_edit_drops_quotes_that_were_not_highlighted():
     assert writer_that_gets('"hello"').edit("helo", "Fix the spelling") == "hello"
+
+
+EMAIL = """Subject: Extension
+
+Dear Professor [Name],
+
+I was sick. I will submit the report by [New Date]. Thank you.
+
+I will send it on [Date].
+
+Best regards,
+
+[Your Name]
+[Your Phone Number]"""
+
+
+def test_blanks_are_never_pasted():
+    assert writer_that_gets(EMAIL).write("an email to my professor") == (
+        "Subject: Extension\n\nDear Professor,\n\nI was sick. Thank you.\n\nBest regards,")
+
+
+@pytest.mark.parametrize("text", [
+    "- [x] Tent\n- [ ] Stove", "See [the date](https://example.com).", "Use items[0] and [1].", "Hi Sam,\n\nSee you.\n\nBest",
+    "See [name](https://example.com) for more."])
+def test_other_brackets_stay(text):
+    assert writer_that_gets(text).write("something") == text
+
+
+def test_blanks_in_an_edit_belong_to_the_user():
+    assert writer_that_gets("Dear [Name],").edit("Deer [Name],", "Fix the spelling") == "Dear [Name],"

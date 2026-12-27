@@ -15,6 +15,11 @@ CLOUD = {
 INTRODUCTION = re.compile(r"\Ahere(?:['’]s| is| are)\b[^\n]*:[ \t]*\n\s*(?=\S)", re.IGNORECASE)
 FENCE = re.compile(r"\A```[^\n`]*\n(.*)```\Z", re.DOTALL)
 QUOTES = ('""', "“”")
+# "[Your Name]" and the like. Not "[x]", "[1]", a link, or anything else that may belong to the text.
+BLANK = r"\[(?:[\w'’]+ ){0,3}(?:names?|date|day|time|title|company|address|number|position|phone|email|location|reason)\](?!\()"
+BLANK_ALONE = re.compile(rf"^[ \t]*(?:{BLANK}[ \t,]*)+$\n?", re.IGNORECASE | re.MULTILINE)
+GREETING = re.compile(rf"^([^\n.!?\[]*?)[ \t]*{BLANK}(?=,?[ \t]*$)", re.IGNORECASE | re.MULTILINE)  # "Dear Professor [Name],"
+BLANK_SENTENCE = re.compile(rf"(?:[^\s.!?\[][^\n.!?\[]*)?{BLANK}[^\n.!?]*(?:[.!?]+[ \t]*|$)", re.IGNORECASE | re.MULTILINE)
 
 
 class Writer:
@@ -27,7 +32,7 @@ class Writer:
         return self._ask(prompts.PROMPT_SYSTEM, prompts.prompt_message(text, mentioned(files, text)), unwrap)
 
     def write(self, request: str) -> str:
-        return self._ask(prompts.WRITE_SYSTEM, prompts.write_message(request), unwrap)
+        return self._ask(prompts.WRITE_SYSTEM, prompts.write_message(request), lambda reply: without_blanks(unwrap(reply)))
 
     def edit(self, selected: str, instruction: str) -> str:
         """The spaces and line breaks around the highlight stay, so it still fits where it was."""
@@ -67,6 +72,14 @@ def mentioned(files: list[str], text: str) -> list[str]:
     lowered = text.lower()
     likely = [name for name in files if name.lower() in lowered]  # quick, for thousands of names
     return [name for name in likely if re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", text, re.IGNORECASE)]
+
+
+def without_blanks(text: str) -> str:
+    """Take out the blanks that models leave for the user to fill in, because the text is pasted without a check."""
+    if not re.search(BLANK, text, re.IGNORECASE):
+        return text
+    text = BLANK_SENTENCE.sub("", GREETING.sub(r"\1", BLANK_ALONE.sub("", text)))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE)).strip()
 
 
 def unwrap(reply: str) -> str:
