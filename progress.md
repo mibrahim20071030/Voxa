@@ -149,12 +149,19 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 **Still open**
 - In VS Code, a copy that comes later than 0.3 s while VS Code is not frozen still counts as nothing highlighted.
 - Not tried by hand: a microphone that is unplugged, an app that freezes during a paste, and ordinary-key shortcuts in real apps. The tests use stand-ins for these.
-- The installed copy is the one from before these fixes, until the human runs a new installer.
+- The installed app has the same date and size as the new build, so it seems to be updated already.
 - The first try at the new installer stopped. What: the build was ended while packing. Why: the laptop ran out of memory (0.1 of 15.4 GB free); with both models loaded, Voxa reserves about 8.2 GB. Fix: Voxa was closed first, and then it worked. The rebuilt app was started with test data: both models load, it closes cleanly and logs no errors.
 - Look at how much memory Voxa keeps while nobody uses it.
 
 **Next session**
-- Walk through all the code with the human, layer by layer: what each file does, why it is built that way, and how the layers join. Also a plan for testing the app thoroughly.
+1. Walk through the code with the human, one layer at a time, starting with layer 1 (`shortcuts.py`, `audio.py`, `desktop.py`, `paste.py`, `controller.py`): what each file does, why it is built that way, how the layers join, and a few questions at the end. Write each one with the walkthrough skill in `docs/walkthroughs/` and make its PDF. None exist yet.
+2. Give the human a plan for testing the app thoroughly.
+3. Ask what the pill said for highlighted text in VS Code: Edit (right) or Write (then the blank answer from VS Code must not be trusted, which needs the human's approval because the contract says it counts).
+4. Look at how much memory Voxa keeps while nobody uses it.
+
+**Where things are**
+- All layers are on `main`. This log entry is on the branch `walkthroughs`, where the walkthroughs go too.
+- The installer is `dist/Voxa-Setup-0.1.0.exe` (not in git). The old build folders, test setups and layer branches were deleted with the human's approval. `dist/Voxa/` must be built again before the next installer.
 
 ## 2026-12-27 — Session 2: all 7 layers joined into one app
 
