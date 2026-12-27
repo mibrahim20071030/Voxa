@@ -1,0 +1,6 @@
+# The speech model on an NVIDIA GPU. Several GB, so it is separate: CI does not need it.
+#   pip install -r requirements-speech.txt
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0+cu128
+transformers[torch,audio]==5.27.1
+silero-vad==6.3
