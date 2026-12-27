@@ -1,12 +1,16 @@
 """The desktop rules on a pretend screen, and the parts of the clipboard and microphone that need no Windows."""
+import json
+import struct
+
 import numpy as np
 import pytest
 
 from voxa.audio import RATE, LevelMeter, Resampler
 from voxa.desktop import MASK_KEY, WindowsDesktop, can_copy_format, in_vs_code_terminal
-from voxa.types import Target
+from voxa.selection import MAX_CHARS
+from voxa.types import Target, VoxaError
 
-SHIFT, CTRL, ENTER, WINDOWS, V = 0xA0, 0xA2, 0x0D, 0x5B, 0x56
+SHIFT, CTRL, ENTER, WINDOWS, C, V = 0xA0, 0xA2, 0x0D, 0x5B, 0x43, 0x56
 
 
 class FakeScreen:
@@ -65,6 +69,15 @@ def desktop(screen, automation=None, sleep=lambda seconds: None):
 
 def window(hwnd, process):
     return Target(hwnd=hwnd, process=process, app="", is_terminal=False)
+
+
+def vs_code_note(**changes):
+    """What VS Code adds to a copy, in Chromium's format."""
+    note = json.dumps({"version": 1, "isFromEmptySelection": False, "multicursorText": None} | changes)
+    parts = [struct.pack("<I", len(part)) + part.encode("utf-16-le") + bytes(len(part) % 2 * 2)
+             for part in ("vscode-editor-data", note)]
+    body = struct.pack("<I", 1) + b"".join(parts)
+    return struct.pack("<I", len(body)) + body
 
 
 # Which window is in front
@@ -159,6 +172,246 @@ def test_a_shortcut_that_stays_held_is_released_before_the_paste():
     screen.held = [WINDOWS]
     desktop(screen).press_enter()
     assert screen.sent == [((MASK_KEY, True), (MASK_KEY, False), (WINDOWS, False)), ((ENTER, True), (ENTER, False))]
+
+
+# Finding the highlighted text through UI Automation
+
+class FakePiece:
+    def __init__(self, text):
+        self.text = text
+
+    def GetText(self, most):
+        return self.text[:most]
+
+
+class FakeControl:
+    """A control that belongs to window 1. `highlighted` is None when it does not know about text."""
+
+    def __init__(self, highlighted=None, parent=None, password=False, process_id=101, name=""):
+        self.highlighted, self.parent, self.IsPassword = highlighted, parent, password
+        self.ProcessId, self.ClassName = process_id, name
+
+    def GetPattern(self, pattern_id):
+        assert not self.IsPassword, "a password field was read"
+        return None if self.highlighted is None else self
+
+    def GetSelection(self):
+        return [FakePiece(text) for text in self.highlighted]
+
+    def GetParentControl(self):
+        return self.parent
+
+
+class FocusOn:
+    """UI Automation with the focus on this control."""
+
+    class PatternId:
+        TextPattern = 10014
+
+    def __init__(self, control):
+        self.control = control
+
+    def GetFocusedControl(self):
+        return self.control
+
+    def ask(self, question, limit_s):
+        return question(self)
+
+
+@pytest.mark.parametrize("control, expected", [
+    (FakeControl(["old words"]), "old words"),
+    (FakeControl(["one", "", "two"]), "one\ntwo"),
+    (FakeControl([]), ""),
+    (FakeControl(parent=FakeControl(parent=FakeControl(["old words"]))), "old words"),
+    (FakeControl(), None),
+    (None, None),
+    (FakeControl(["old words"], process_id=999), None),
+    (FakeControl(parent=FakeControl(["old words"], process_id=999)), None),
+    (FakeControl(["secret"], password=True), ""),
+    (FakeControl(parent=FakeControl(["secret"], password=True)), ""),
+], ids=["text", "pieces", "nothing", "parent", "no text", "no focus", "other app", "other app outside", "password",
+        "inside a password"])
+def test_the_focused_control_or_what_it_sits_in_says_what_is_highlighted(control, expected):
+    assert desktop(FakeScreen("WINWORD.EXE"), FocusOn(control)).selection(window(1, "WINWORD.EXE")) == expected
+
+
+def test_highlighted_text_that_is_too_long_is_an_error():
+    automation = FocusOn(FakeControl(["a" * MAX_CHARS, "b"]))
+    with pytest.raises(VoxaError, match="too long"):
+        desktop(FakeScreen("WINWORD.EXE"), automation).selection(window(1, "WINWORD.EXE"))
+
+
+# Finding it with a copy in VS Code
+
+USERS, OLD_WORDS = "copied earlier", "old words"
+COPY = ((CTRL, True), (C, True), (C, False), (CTRL, False))
+
+
+class FakeVsCode(FakeScreen):
+    """VS Code, the clipboard and the clock. VS Code copies `delay` seconds after Ctrl + C, or never when it is None."""
+
+    def __init__(self, delay=0.02, note=None, **changes):
+        super().__init__("Code.exe", "chrome.exe")
+        self.delay, self.note = delay, vs_code_note() if note is None else note
+        self.now, self.events = 0.0, []
+        self.content, self.changes, self.copied_in = USERS, 1, 0
+        self.restores, self.busy, self.read_error = 0, 0, None
+        self.focus = FakeControl(name="native-edit-context")
+        vars(self).update(changes)
+
+    # Time
+    def sleep(self, seconds):
+        self.now += seconds
+        for event in [event for event in self.events if event[0] <= self.now]:
+            self.events.remove(event)
+            event[1]()
+
+    def later(self, delay, what):
+        self.events.append((self.now + delay, what))
+
+    # Keys
+    def send_keys(self, *strokes):
+        super().send_keys(*strokes)
+        if self.delay is not None:
+            self.later(self.delay, lambda: self.copy(OLD_WORDS, 1))
+
+    # The clipboard
+    def copy(self, text, hwnd):
+        self.content, self.copied_in, self.changes = text, hwnd, self.changes + 1
+
+    def snapshot(self):
+        return self.content
+
+    def restore(self, snapshot):
+        self.restores += 1
+        if self.busy:
+            self.busy -= 1
+            raise VoxaError("Another app is using the clipboard.")
+        self.copy(snapshot, 0)
+
+    def read_copy(self):
+        if self.read_error:
+            raise self.read_error
+        return self.content, self.note
+
+    def sequence(self):
+        return self.changes
+
+    def owner(self):
+        return self.copied_in
+
+    # What the user does
+    def find(self, target=None):
+        """The answer, once the clean-up on the other thread is done too."""
+        found = WindowsDesktop(self, FocusOnVsCode(self), self.sleep, self, lambda: self.now)
+        answer = found.selection(target or window(1, "Code.exe"))
+        assert found._copying.acquire(timeout=5)
+        return answer
+
+
+class FocusOnVsCode(FocusOn):
+    def __init__(self, app):
+        self.app = app
+
+    def GetFocusedControl(self):
+        return self.app.focus
+
+
+def test_vs_code_is_copied_from_and_the_clipboard_comes_back():
+    app = FakeVsCode()
+    assert app.find() == OLD_WORDS
+    assert (app.sent, app.content) == ([COPY], USERS)
+
+
+def test_the_whole_line_vs_code_copies_with_nothing_highlighted_is_ignored():
+    app = FakeVsCode(note=vs_code_note(isFromEmptySelection=True))
+    assert app.find() is None
+    assert (app.sent, app.content) == ([COPY], USERS)
+
+
+@pytest.mark.parametrize("change", [{"focus": FakeControl([], name="native-edit-context")},
+                                    {"focus": FakeControl(password=True, name="monaco-inputbox")}], ids=["blank", "password"])
+def test_nothing_is_copied_when_vs_code_answers(change):
+    app = FakeVsCode(**change)
+    assert app.find() == ""
+    assert app.sent == []
+
+
+def test_a_late_copy_is_not_used_but_the_clipboard_still_comes_back():
+    app = FakeVsCode(delay=1.0)
+    assert app.find() is None
+    assert (app.now >= 1.0, app.content) == (True, USERS)
+
+
+def test_without_a_copy_the_clipboard_is_left_alone():
+    app = FakeVsCode(delay=None)
+    assert app.find() is None
+    assert (app.content, app.restores) == (USERS, 0)
+
+
+@pytest.mark.parametrize("change", [{"read_error": OSError()}, {"busy": 2}], ids=["reading fails", "clipboard busy"])
+def test_the_clipboard_comes_back_after_an_error(change):
+    app = FakeVsCode(**change)
+    app.find()
+    assert app.content == USERS
+
+
+def test_what_another_app_copies_meanwhile_stays():
+    app = FakeVsCode(delay=None)
+    app.later(0.1, lambda: app.copy("from the browser", 2))
+    assert app.find() is None
+    assert app.content == "from the browser"
+
+
+def test_what_the_user_copies_by_hand_after_the_time_is_up_stays():
+    app = FakeVsCode(delay=None)
+    app.later(0.5, lambda: app.held.append(CTRL))
+    app.later(0.6, lambda: app.copy("by hand", 1))
+    assert app.find() is None
+    app.sleep(1)
+    assert app.content == "by hand"
+
+
+def test_the_copy_waits_until_the_shortcut_is_released():
+    app = FakeVsCode(held=[SHIFT])
+    app.later(0.1, app.held.clear)
+    assert app.find() == OLD_WORDS
+    assert app.sent == [COPY]
+
+
+def test_nothing_is_pressed_when_the_shortcut_stays_held():
+    app = FakeVsCode(held=[SHIFT])
+    assert app.find() is None
+    assert app.sent == []
+
+
+@pytest.mark.parametrize("change", [
+    {"focus": FakeControl(name="xterm-helper-textarea")}, {"focus": FakeControl(name="webview")}, {"focus": None},
+    {"in_front": 2}, {"now": 0.4}, {"held": [SHIFT]}, {"changes": 9},
+], ids=["terminal", "not sure", "no focus", "other window", "too late", "key pressed", "clipboard changed"])
+def test_ctrl_c_is_not_pressed_when_something_changed_just_before(change):
+    app = FakeVsCode()
+    title = app.title
+
+    def change_everything(hwnd):  # while the focus is being checked again
+        vars(app).update(change)
+        return title(hwnd)
+
+    app.title = change_everything
+    if {"focus", "in_front"} & set(change):  # before that check
+        app.snapshot = lambda: vars(app).update(change)
+    assert app.find() is None
+    assert app.sent == []
+
+
+@pytest.mark.parametrize("target", [
+    Target(1, "Code.exe", "VS Code", True), Target(1, "WindowsTerminal.exe", "Terminal", True),
+    window(1, "WINWORD.EXE"),
+], ids=["terminal in VS Code", "terminal", "Word"])
+def test_only_the_editor_of_vs_code_is_ever_sent_ctrl_c(target):
+    app = FakeVsCode()
+    assert app.find(target) is None
+    assert app.sent == []
 
 
 # The clipboard
