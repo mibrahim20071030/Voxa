@@ -96,13 +96,15 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - [x] Compare the speech models and choose one.
 - [x] Write the acceptance tests for all 7 layers.
 - [x] The human approves `docs/contract.md` and the acceptance tests.
-- [ ] Build the layers and join them on `integration`.
+- [x] Build the layers and join them on `integration`.
+- [ ] Build the installer and try it.
+- [ ] The human tries the app.
 
 ## What is left
 
-- Layer 7: model downloads, one running copy, the installer.
+- Build the installer (`requirements-build.txt` has the commands) and try installing, updating and uninstalling.
 - The human tries the app by hand.
-- Fill the remaining placeholders: the `verify` skill, `CODE_DIR` in `tools/checks.py`, `ruff.toml` and `pytest.ini`.
+- Walkthroughs, then `/ship`.
 
 ## Log
 
@@ -110,14 +112,16 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 ## YYYY-MM-DD — Session N: short title
 -->
 
-## 2026-12-27 — Session 2: layers 1 to 6 joined into one app
+## 2026-12-27 — Session 2: all 7 layers joined into one app
 
 **Done**
-- Built layers 1 to 6 on their own branches, reviewed each one, and joined them on `integration`.
+- Built all 7 layers on their own branches, reviewed each one, and joined them on `integration`.
 - Wrote `voxa/app.py`, which joins the parts into one app, and its tests. `python -m voxa` starts it.
 - Ran the joined app with real recordings, the real speech model and the real windows drawn off screen (only the keyboard, microphone, clipboard and target app were stand-ins). From stop to paste: under 0.3 s for three short clips, 0.60 s for a 43-second one.
 - Speed check on all the recordings: slowest short clip 0.26 s, slowest long clip 0.83 s, limit 0.95 s. Words wrong: 6.3% short, 1.1% long.
 - Tried the local writing model (Qwen3.5-4B) with 17 requests, using `benchmarks/compare_writing.py`: ready in 2.6 to 4.4 s, answers in 0.2 to 1.3 s, 3.1 GB of graphics memory.
+- All checks pass, including every approved acceptance test.
+- Filled the `verify` skill, and added `benchmarks/whole_app.py`, which runs recordings through the whole app.
 - CI now runs on Windows, because the app is Windows only.
 
 **Decisions**
@@ -126,6 +130,8 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - The local writing model loads after the speech model, so speech gets its place on the graphics card first. Choosing a cloud model stops it and frees that memory.
 - "Start with Windows" is only registered by the installed app, because there is no `Voxa.exe` when it runs from the source code.
 - Stay with Qwen3.5-4B and skip Gemma 4 E4B. The Gemma file alone is 5.2 GB, and next to the speech model (1.6 GB) and the screen (1.4 GB) it does not fit in 8 GB, so part of it would run on the slower processor.
+- First launch: the speech model (0.9 GB) downloads in its own window, then setup opens while the writing model (3.4 GB) goes on in the background. Dictation works without the writing model.
+- Uninstalling asks before it deletes history, settings, saved keys and models. The default is to keep them.
 - A Dictionary word always gets the saved spelling, also when the ordinary word was meant ("react" becomes "React"). That follows the contract, because Voxa cannot tell which one was meant.
 
 **Problems**
@@ -133,6 +139,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - An edit would have removed quotes around the highlighted text, because Voxa strips the quotes that models like to put around answers. Fixed: when the highlight already has them, they stay.
 - In the first tries, prompt mode changed the meaning: "2 seconds, no, 5 seconds" became 2 seconds, and a question whether the seconds are needed became an order to remove them. Small models follow examples better than rules, so the instructions now hold a few short examples. After that, both were right in three runs out of three.
 - Emails came back with blanks such as `[Your Name]`, also when told not to. Voxa pastes without asking, so the code now takes them out.
+- On a new Windows computer, Python can miss security certificates that Windows itself would fetch, so downloads and cloud models could fail. Fixed by letting Windows check them (`truststore`).
 - Deleted history could still be read in the database file, because SQLite only marks the space as free. Fixed by rewriting the file after a delete.
 - Layer 1 could not be committed at first, because it needs layer 4's `text.py` and only had a stand-in. It was joined after layer 4 instead of skipping the check.
 
@@ -141,6 +148,9 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - 24 seconds of speech without a pause (clip l02) took 0.83 s, close to the limit, because Voxa only splits at pauses.
 - The local writing model is small and will still get some requests wrong. The prompt and write tests are read by a person, and only 17 requests were tried.
 - Google says it may use text sent on Gemini's free plan to improve its products. Decide whether the Models page should say so.
+- The installer will be about 2 GB, mostly PyTorch. GitHub releases allow just under 2 GB per file. The smaller speech library (onnx-asr 0.14) would shrink it a lot once it is on PyPI.
+- The app is not signed, so Windows shows "Windows protected your PC" when someone else installs it.
+- If the speech model's file has the right size but is damaged, Voxa cannot download it again by itself.
 - There is no way yet to remove a saved API key or clear the project folder in the app.
 
 ## 2026-12-26 — Session 1: project setup
