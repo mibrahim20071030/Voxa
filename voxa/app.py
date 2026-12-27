@@ -14,6 +14,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
+from typing import Protocol
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
@@ -21,13 +22,16 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 from voxa.autostart import set_autostart
 from voxa.controller import Controller
+from voxa.downloads import ModelDownloads, Progress
 from voxa.keys import KeyStore
 from voxa.paths import data_folder
 from voxa.shortcut_rules import problem_with
 from voxa.shortcuts import ShortcutMatcher
+from voxa.single import NAME, QUIT, claim, listen
 from voxa.store import Store
 from voxa.text import clean
 from voxa.types import Phase, Settings, State, VoxaError
+from voxa.ui.download_window import DownloadWindow
 from voxa.ui.main_window import MainWindow
 from voxa.ui.pill import Pill
 from voxa.ui.services import Services
@@ -39,6 +43,7 @@ log = logging.getLogger(__name__)
 HIDDEN = "--hidden"  # Windows starts Voxa with this, so only the icon near the clock appears
 PURGE_EVERY_MS = 60 * 60 * 1000
 NOTHING = "nothing"  # the action of a shortcut that is paused
+DOWNLOAD_BROKE = "Something went wrong with the download, so restart Voxa and try again."
 
 
 def in_background(work: Callable[[], None]) -> None:
@@ -77,6 +82,18 @@ class PausedMatcher:
         self.held.clear()
 
 
+class Downloads(Protocol):
+    """What Voxa still has to download, in two parts: "speech" and "writing"."""
+
+    def missing(self, part: str) -> bool: ...
+
+    def get(self, part: str, on_progress: Progress) -> None: ...
+
+
+class Closing(Exception):
+    """Voxa is closing, so the download stops. The next launch continues it."""
+
+
 @dataclass
 class Parts:
     """Everything outside Voxa's own windows. Tests pass fakes."""
@@ -93,11 +110,14 @@ class Parts:
     load_speech: Callable[[], None]
     autostart: Callable[[bool], None]
     play: Callable[[str], None]  # "start" or "stop"
+    downloads: Downloads
     run: Callable[[Callable[[], None]], None] = in_background
 
 
 class VoxaApp(QObject):
     _settings_changed = Signal(object, object)
+    _download_moved = Signal(str, object, object)  # part, done, total; a number in a signal would stop at 2 GB
+    _download_ended = Signal(str, str)  # part, what went wrong or ""
 
     def __init__(self, parts: Parts):
         super().__init__()
@@ -107,6 +127,9 @@ class VoxaApp(QObject):
         self._setup_sound = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voxa-setup")  # one at a time, in order
         self._phase = Phase.IDLE
         self._speech_ready = threading.Event()
+        self._downloads: DownloadWindow | None = None  # while there is one, it comes before the main window
+        self._downloading: set[str] = set()
+        self._closing = False
 
         self.pill = Pill()
         self.controller = Controller(
@@ -125,6 +148,8 @@ class VoxaApp(QObject):
         self.tray.prompt_toggled.connect(self._set_prompt_mode)
         self.tray.quit_requested.connect(lambda: QCoreApplication.exit(0))  # quit() would close setup as if skipped
         self._settings_changed.connect(self._follow_settings)
+        self._download_moved.connect(self._show_progress)
+        self._download_ended.connect(self._after_download)
         self._store.on_change = self._settings_changed.emit
         self._purging = QTimer(self, interval=PURGE_EVERY_MS)
         self._purging.timeout.connect(lambda: parts.run(self._purge))
@@ -133,19 +158,32 @@ class VoxaApp(QObject):
 
     def start(self, hidden: bool = False) -> None:
         self.tray.show()
-        self._parts.run(self._get_ready)
+        self._has_speech = not self._parts.downloads.missing("speech")
+        if self._has_speech:
+            self._parts.run(self._get_ready)
         self._parts.run(self._purge)
         self._purging.start()
         try:
             self.hook.start()
         except VoxaError as error:
             self.pill.show_state(State(Phase.FAILED, message=str(error)))
-        if not self._store.settings().setup_done:
+        if not self._has_speech:  # also when Windows started Voxa, because nothing works without it
+            self._show_downloads("speech")
+        elif not self._store.settings().setup_done:
             self.open_setup()
-        elif not hidden:
-            self.open_window()
+            self._get_writing_model()
+        elif self._writing_model_missing() and not hidden:
+            self._show_downloads("writing")
+        else:
+            self._get_writing_model()
+            if not hidden:
+                self.open_window()
+
+    def quit(self) -> None:
+        QCoreApplication.exit(0)
 
     def stop(self) -> None:
+        self._closing = True
         self._store.on_change = lambda before, after: None
         self.tray.hide()
         self.pill.hide()
@@ -168,8 +206,8 @@ class VoxaApp(QObject):
         except VoxaError as error:
             self.pill.show_state(State(Phase.FAILED, message=str(error)))
         self._speech_ready.set()  # also after a failure: the writing model does not need speech
-        if self._store.settings().writing_model == "local":  # after speech, which must get its place on the GPU first
-            self._parts.server.start()
+        if self._store.settings().writing_model == "local" and not self._parts.downloads.missing("writing"):
+            self._parts.server.start()  # after speech, which must get its place on the GPU first
 
     def _purge(self) -> None:
         try:
@@ -178,11 +216,120 @@ class VoxaApp(QObject):
         except VoxaError as error:
             log.warning("Removing old history failed: %s", error)
 
+    # Downloading the models
+
+    def _writing_model_missing(self) -> bool:
+        return self._store.settings().writing_model == "local" and self._parts.downloads.missing("writing")
+
+    def _show_downloads(self, first: str) -> None:
+        """Show the download window, and download `first`. After speech comes the writing model, if it is needed."""
+        needed = {"speech": not self._has_speech, "writing": self._writing_model_missing()}
+        self._make_downloads(tuple(part for part in needed if needed[part]))
+        self.window.hide()
+        _bring_up(self._downloads)
+        self._download(first)
+
+    def _make_downloads(self, parts: tuple[str, ...]) -> None:
+        self._drop_downloads()
+        self._downloads = DownloadWindow(self._store, parts)
+        self._downloads.retried.connect(lambda: self._download("writing" if self._has_speech else "speech"))
+        self._downloads.left.connect(self._leave_downloads)
+
+    def _drop_downloads(self) -> None:
+        if self._downloads:
+            self._downloads.hide()
+            self._downloads.deleteLater()
+            self._downloads = None
+
+    def _get_writing_model(self) -> None:
+        if self._writing_model_missing():
+            self._download("writing")
+
+    def _download(self, part: str) -> None:
+        if part in self._downloading:
+            return
+        self._downloading.add(part)
+
+        def progress(done: int, total: int) -> None:
+            if self._closing:
+                raise Closing
+            self._download_moved.emit(part, done, total)
+
+        def work() -> None:
+            problem = ""
+            try:
+                self._parts.downloads.get(part, progress)
+            except Closing:
+                return
+            except VoxaError as error:
+                problem = str(error)
+            except Exception as error:  # noqa: BLE001 - else the window would wait for ever
+                log.error("A download failed: %s", type(error).__name__)
+                problem = DOWNLOAD_BROKE
+            if not self._closing:
+                self._download_ended.emit(part, problem)
+
+        self._parts.run(work)
+
+    def _show_progress(self, part: str, done: int, total: int) -> None:
+        if self._downloads:
+            self._downloads.show_progress(part, done, total)
+        if self._setup and part == "writing":
+            self._setup.show_writing_model(min(99, done * 100 // total))  # 100 hides it, and unpacking comes after
+
+    def _after_download(self, part: str, problem: str) -> None:
+        self._downloading.discard(part)
+        if self._setup and part == "writing":
+            self._setup.show_writing_model(100)  # hides the bar, also after a problem, which the next window shows
+        if problem:
+            if not self._downloads:
+                self._make_downloads((part,))
+            self._downloads.show_problem(part, problem)
+            if part == "speech":
+                _bring_up(self._downloads)
+        elif part == "speech":
+            self._after_speech()
+        else:
+            self._after_writing_model()
+
+    def _after_speech(self) -> None:
+        self._has_speech = True
+        self._downloads.show_ready("speech")
+        self._parts.run(self._get_ready)
+        if not self._store.settings().setup_done:
+            self._drop_downloads()
+            self.open_setup()
+        elif not self._writing_model_missing():
+            self._finish_downloads()
+        self._get_writing_model()
+
+    def _after_writing_model(self) -> None:
+        if self._speech_ready.is_set() and self._store.settings().writing_model == "local":  # else `_get_ready` starts it
+            self._parts.server.start()
+        self._finish_downloads()
+
+    def _finish_downloads(self) -> None:
+        """Go on to the main window, unless the user closed the download window."""
+        watched = self._downloads is not None and self._downloads.isVisible()
+        self._drop_downloads()
+        if watched:
+            self.open_window()
+
+    def _leave_downloads(self, opens: bool) -> None:
+        """The user is done with the window. Without speech it comes back, because nothing works before that."""
+        if self._has_speech:
+            self._drop_downloads()
+        if opens:
+            self.open_window()
+
     # Windows
 
     def open_window(self) -> None:
         if self._setup:
             _bring_up(self._setup)
+        elif self._downloads:
+            self.window.hide()
+            _bring_up(self._downloads)
         else:
             _bring_up(self.window)
 
@@ -254,6 +401,9 @@ class VoxaApp(QObject):
             return
         if after.writing_model != "local":
             self._parts.run(self._parts.server.stop)  # frees about 3 GB of the graphics card
+        elif self._writing_model_missing():
+            if self._has_speech:  # else it follows by itself
+                self._show_downloads("writing")
         elif self._speech_ready.is_set():  # else `_get_ready` starts it
             self._parts.server.start()
 
@@ -340,7 +490,7 @@ def real_parts(store: WatchedStore) -> Parts:
         store=store, keys=keys, recorder=MicrophoneRecorder(lambda: store.settings().microphone),
         live=LiveTranscriber(transcriber, detector), desktop=WindowsDesktop(clipboard=clipboard), clipboard=clipboard,
         writer=Writer(store, keys, server.model, post_json), server=server, hook=KeyboardHook, load_speech=load_speech,
-        autostart=start_with_windows, play=play_sound)
+        autostart=start_with_windows, play=play_sound, downloads=ModelDownloads(data_folder()))
 
 
 def _log_to_file() -> None:
@@ -349,7 +499,18 @@ def _log_to_file() -> None:
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(levelname)s %(message)s", handlers=[handler])
 
 
+class Outside(QObject):
+    """What other programs ask of Voxa. The questions come in on other threads."""
+
+    opened = Signal()  # Voxa was started a second time
+    quit_asked = Signal()  # the installer is about to change Voxa's files
+
+
 def main() -> int:
+    outside = Outside()
+    if not claim(NAME, outside.opened.emit):
+        return 0
+    listen(QUIT, outside.quit_asked.emit)
     data_folder().mkdir(parents=True, exist_ok=True)
     _log_to_file()
     qt = QApplication(sys.argv)
@@ -363,6 +524,8 @@ def main() -> int:
         QMessageBox.critical(None, "Voxa", str(error))
         return 1
     app = VoxaApp(real_parts(store))
+    outside.opened.connect(app.open_window)
+    outside.quit_asked.connect(app.quit)
     start_with_windows(store.settings().start_with_windows)
     app.start(hidden=HIDDEN in sys.argv)
     code = qt.exec()
