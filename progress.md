@@ -100,14 +100,45 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 
 ## What is left
 
-- Detailed plans and the contract for all the layers.
-- Layer 1's plan fills the remaining placeholders: the `verify` skill, `CODE_DIR` and the lint and test commands in `tools/checks.py`, `ruff.toml`, `pytest.ini`, `requirements.txt` and `tests/test_placeholder.py`.
+- Layer 7: model downloads, one running copy, the installer.
+- Try the local writing model for real, then compare it with Gemma 4 E4B.
+- The human tries the app by hand.
+- Fill the remaining placeholders: the `verify` skill, `CODE_DIR` in `tools/checks.py`, `ruff.toml` and `pytest.ini`.
 
 ## Log
 
 <!-- Newest entry first. Each entry starts with a heading in this form, which the progress hook looks for:
 ## YYYY-MM-DD — Session N: short title
 -->
+
+## 2026-12-27 — Session 2: layers 1 to 6 joined into one app
+
+**Done**
+- Built layers 1 to 6 on their own branches, reviewed each one, and joined them on `integration`.
+- Wrote `voxa/app.py`, which joins the parts into one app, and its tests. `python -m voxa` starts it.
+- Ran the joined app with real recordings, the real speech model and the real windows drawn off screen (only the keyboard, microphone, clipboard and target app were stand-ins). From stop to paste: under 0.3 s for three short clips, 0.60 s for a 43-second one.
+- Speed check on all the recordings: slowest short clip 0.26 s, slowest long clip 0.83 s, limit 0.95 s. Words wrong: 6.3% short, 1.1% long.
+- CI now runs on Windows, because the app is Windows only.
+
+**Decisions**
+- Choosing a shorter time for "Keep history for" deletes nothing at once. Old entries go at the next start or within the hour, so a wrong click can be put right.
+- Voxa's own shortcuts pause while new keys are picked in Settings and while setup listens to the microphone.
+- The local writing model loads after the speech model, so speech gets its place on the graphics card first. Choosing a cloud model stops it and frees that memory.
+- "Start with Windows" is only registered by the installed app, because there is no `Voxa.exe` when it runs from the source code.
+- A Dictionary word always gets the saved spelling, also when the ordinary word was meant ("react" becomes "React"). That follows the contract, because Voxa cannot tell which one was meant.
+
+**Problems**
+- The first speed check missed the limit (up to 1.45 s short, 3.99 s long). A game was using the same graphics card, and a graphics card shares its time between programs. With the game closed the same check passed. Voxa will miss the 1 s target while a game runs.
+- An edit would have removed quotes around the highlighted text, because Voxa strips the quotes that models like to put around answers. Fixed: when the highlight already has them, they stay.
+- Deleted history could still be read in the database file, because SQLite only marks the space as free. Fixed by rewriting the file after a delete.
+- Layer 1 could not be committed at first, because it needs layer 4's `text.py` and only had a stand-in. It was joined after layer 4 instead of skipping the check.
+
+**Open**
+- VS Code may answer "nothing highlighted" although text is highlighted, and Voxa would then write new text instead of editing. It has to be tried in VS Code. If it happens, the fix is to not trust a blank answer from VS Code's editor.
+- 24 seconds of speech without a pause (clip l02) took 0.83 s, close to the limit, because Voxa only splits at pauses.
+- The local writing model has not been run yet, so its speed, memory and answers are unknown.
+- Google says it may use text sent on Gemini's free plan to improve its products. Decide whether the Models page should say so.
+- There is no way yet to remove a saved API key or clear the project folder in the app.
 
 ## 2026-12-26 — Session 1: project setup
 
