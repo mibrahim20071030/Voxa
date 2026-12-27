@@ -140,21 +140,33 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 20. Dark mode: typed text is black on black (found by the human). **Fix:** The text boxes had their color in a style sheet, which kept the old theme's color after a switch from light to dark. Now they take it from the window.
 
 **Pull request**
-- PR 2 holds all layers. GitHub's checks passed on their first run on Windows.
+- PR 2 holds all layers. GitHub's checks passed on their first run on Windows, and the human merged it.
 
 **Decisions**
 - The human approved the two fixes that change how Voxa behaves (9 and 12).
 - One PR for all layers, not one per layer: the checks run the approved tests of all layers together, so a PR with one layer would fail. The commits of each layer stay on the branch.
 
 **Still open**
-- In VS Code, a copy that comes later than 0.3 s while VS Code is not frozen still counts as nothing highlighted.
+- In VS Code, a copy that comes later than 0.8 s while VS Code is not frozen still counts as nothing highlighted.
 - Not tried by hand: a microphone that is unplugged, an app that freezes during a paste, and ordinary-key shortcuts in real apps. The tests use stand-ins for these.
-- The installed copy is the one from before these fixes, until the human runs a new installer.
-- The new installer is not built yet. What: the build was stopped while packing. Why: the laptop ran out of memory (0.1 of 15.4 GB free); with both models loaded, Voxa reserves about 8.2 GB. Fix: close Voxa from its icon near the clock, then run `ISCC.exe packaging\voxa.iss` again. `dist/Voxa/` already has the fixes, but the rebuilt app has not been started yet.
+- The installed app has the same date and size as the new build, so it seems to be updated already.
+- The first try at the new installer stopped. What: the build was ended while packing. Why: the laptop ran out of memory (0.1 of 15.4 GB free); with both models loaded, Voxa reserves about 8.2 GB. Fix: Voxa was closed first, and then it worked. The rebuilt app was started with test data: both models load, it closes cleanly and logs no errors.
 - Look at how much memory Voxa keeps while nobody uses it.
 
+**Found by the human in the new version, both fixed on the branch `fix-vscode-edit-and-pill`**
+- Editing highlighted code in VS Code wrote new text instead. Why: VS Code's editor always answers "nothing highlighted" to Windows' question about it, and Voxa believed that. Fix: a blank answer from that editor counts as no answer, so Voxa checks with a copy and puts the clipboard back. Password boxes and the terminal are still never copied from. Checked in the real VS Code 1.151.1, in a window of its own.
+- The pill lost its shape and place the first time it appeared on the other screen. Why: the screens have different scaling (100% and 125%), and Windows resizes a window that arrives from another scaling after Voxa had set its size. Fix: the hidden pill moves to the right screen first, and gets its size there. Checked by switching between both real screens.
+- The writing model then made that edit right in 12 of 12 tries (three wordings, two kinds of `print` line). The speed and accuracy tests with the real recordings pass too.
+
 **Next session**
-- Walk through all the code with the human, layer by layer: what each file does, why it is built that way, and how the layers join. Also a plan for testing the app thoroughly.
+1. Walk through the code with the human, one layer at a time, starting with layer 1 (`shortcuts.py`, `audio.py`, `desktop.py`, `paste.py`, `controller.py`): what each file does, why it is built that way, how the layers join, and a few questions at the end. Write each one with the walkthrough skill in `docs/walkthroughs/` and make its PDF. None exist yet.
+2. Give the human a plan for testing the app thoroughly.
+3. Try editing highlighted code in VS Code again with the new version.
+4. Look at how much memory Voxa keeps while nobody uses it.
+
+**Where things are**
+- All layers are on `main`. This log entry and the last two fixes come with the pull request from `fix-vscode-edit-and-pill`.
+- The installer is `dist/Voxa-Setup-0.1.0.exe` (not in git). The old build folders, test setups and layer branches were deleted with the human's approval. `dist/Voxa/` must be built again before the next installer.
 
 ## 2026-12-27 — Session 2: all 7 layers joined into one app
 

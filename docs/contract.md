@@ -301,7 +301,7 @@ class KeyStore:                               # Windows Credential Manager, serv
 
 ## Layer 6: voice editing
 
-`WindowsDesktop.selection` asks the app through Windows UI Automation. If the app does not answer and is VS Code, it may copy with Ctrl + C, restore the clipboard, and ignore the copy when VS Code marks it as made with nothing selected. It never sends Ctrl + C to a terminal, and gives up after 300 ms. No answer in time is an error the user sees, not "nothing highlighted", because new text would replace the highlight. A blank answer from the app counts as an answer, so nothing is copied. The decision lives in `voxa/selection.py`:
+`WindowsDesktop.selection` asks the app through Windows UI Automation. If the app does not answer and is VS Code, it may copy with Ctrl + C, restore the clipboard, and ignore the copy when VS Code marks it as made with nothing selected. It never sends Ctrl + C to a terminal, and gives up after 300 ms, or after 800 ms in VS Code, where the copy waits until the shortcut is released. No answer in time is an error the user sees, not "nothing highlighted", because new text would replace the highlight. A blank answer counts as an answer, so nothing is copied, except from VS Code's editor, which always gives a blank one: there it counts as no answer. A password box is never copied from. The decision lives in `voxa/selection.py`:
 ```python
 def read_selection(target: Target, automation: Callable[[], str | None], copy: Callable[[], str | None]) -> str | None
 ```
