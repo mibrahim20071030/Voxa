@@ -1,12 +1,18 @@
 """The desktop rules on a pretend screen, and the parts of the clipboard and microphone that need no Windows."""
 import json
 import struct
+import sys
+import time
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from voxa.audio import RATE, LevelMeter, Resampler
-from voxa.desktop import MASK_KEY, WindowsDesktop, can_copy_format, in_vs_code_terminal
+import voxa.audio
+import voxa.desktop
+from voxa.audio import RATE, LevelMeter, MicrophoneRecorder, Resampler
+from voxa.desktop import MASK_KEY, WindowsClipboard, WindowsDesktop, can_copy_format, in_vs_code_terminal
 from voxa.selection import MAX_CHARS
 from voxa.types import Target, VoxaError
 
@@ -19,7 +25,10 @@ class FakeScreen:
         self.text, self.console = title, console
         self.in_front, self.stuck, self.admin = 1, False, False
         self.held, self.sent, self.brought = [], [], []
-        self.fail = None
+        self.fail, self.frozen = None, False
+
+    def reacts(self, hwnd, limit_s):
+        return not self.frozen
 
     def front(self):
         return self.in_front
@@ -174,7 +183,38 @@ def test_a_shortcut_that_stays_held_is_released_before_the_paste():
     assert screen.sent == [((MASK_KEY, True), (MASK_KEY, False), (WINDOWS, False)), ((ENTER, True), (ENTER, False))]
 
 
+def test_nothing_is_pressed_when_another_window_comes_to_the_front_while_a_key_is_held():
+    screen = FakeScreen("WINWORD.EXE", "cmd.exe")
+    found = desktop(screen, sleep=lambda seconds: vars(screen).update(held=[], in_front=2))
+    assert found.activate(window(1, "WINWORD.EXE"))
+    for press in (found.press_paste, found.press_enter):
+        screen.held, screen.in_front = [WINDOWS], 1
+        with pytest.raises(OSError):
+            press()
+    assert screen.sent == []
+
+
+def test_a_frozen_app_is_reported_so_the_old_clipboard_does_not_come_back_too_early():
+    screen = FakeScreen("WINWORD.EXE")
+    screen.frozen = True
+    with pytest.raises(OSError):
+        desktop(screen).press_paste()
+
+
 # Finding the highlighted text through UI Automation
+
+class TooSlow:
+    def ask(self, question, limit_s):
+        raise TimeoutError
+
+
+def test_an_app_that_does_not_answer_in_time_is_not_taken_for_nothing_highlighted():
+    with pytest.raises(VoxaError, match="in time"):
+        desktop(FakeScreen("WINWORD.EXE"), TooSlow()).selection(window(1, "WINWORD.EXE"))
+
+
+def test_vs_code_that_does_not_say_where_its_focus_is_counts_as_a_terminal():
+    assert desktop(FakeScreen("Code.exe"), TooSlow()).foreground().is_terminal
 
 class FakePiece:
     def __init__(self, text):
@@ -337,6 +377,17 @@ def test_nothing_is_copied_when_vs_code_answers(change):
     assert app.sent == []
 
 
+def find_too_slow(app):
+    with pytest.raises(VoxaError, match="in time"):
+        app.find()
+
+
+def test_a_frozen_vs_code_is_not_taken_for_nothing_highlighted():
+    app = FakeVsCode(delay=None, frozen=True)
+    find_too_slow(app)
+    assert app.content == USERS
+
+
 def test_a_late_copy_is_not_used_but_the_clipboard_still_comes_back():
     app = FakeVsCode(delay=1.0)
     assert app.find() is None
@@ -352,7 +403,10 @@ def test_without_a_copy_the_clipboard_is_left_alone():
 @pytest.mark.parametrize("change", [{"read_error": OSError()}, {"busy": 2}], ids=["reading fails", "clipboard busy"])
 def test_the_clipboard_comes_back_after_an_error(change):
     app = FakeVsCode(**change)
-    app.find()
+    if "read_error" in change:
+        find_too_slow(app)
+    else:
+        assert app.find() == OLD_WORDS
     assert app.content == USERS
 
 
@@ -381,7 +435,7 @@ def test_the_copy_waits_until_the_shortcut_is_released():
 
 def test_nothing_is_pressed_when_the_shortcut_stays_held():
     app = FakeVsCode(held=[SHIFT])
-    assert app.find() is None
+    find_too_slow(app)
     assert app.sent == []
 
 
@@ -400,7 +454,7 @@ def test_ctrl_c_is_not_pressed_when_something_changed_just_before(change):
     app.title = change_everything
     if {"focus", "in_front"} & set(change):  # before that check
         app.snapshot = lambda: vars(app).update(change)
-    assert app.find() is None
+    find_too_slow(app)
     assert app.sent == []
 
 
@@ -457,3 +511,66 @@ def test_the_level_rises_quickly_falls_slowly_and_stays_between_0_and_1():
     assert rising == sorted(rising) and rising[0] > 0.5 and rising[-1] <= 1
     assert falling == sorted(falling, reverse=True) and 0 < falling[-1] < rising[-1]
     assert LevelMeter().update(np.zeros(0, dtype=np.float32)) == 0
+
+
+# The clipboard, with pretend Windows calls
+
+def test_the_most_useful_formats_are_saved_even_when_the_app_is_slow(monkeypatch):
+    formats, read, now = [8, 49161, 49162, 13], [], [0.0]
+    names = {49161: "Biff12", 49162: "HTML Format"}
+    api = SimpleNamespace(EnumClipboardFormats=lambda number: (formats + [0])[formats.index(number) + 1 if number else 0])
+
+    def slow_read(number):
+        read.append(number)
+        now[0] += 0.4
+        return b"%d" % number
+
+    monkeypatch.setattr(voxa.desktop, "user32", lambda: api)
+    monkeypatch.setattr(voxa.desktop, "_open_clipboard", nullcontext)
+    monkeypatch.setattr(voxa.desktop, "_format_name", lambda number: names.get(number, ""))
+    monkeypatch.setattr(voxa.desktop, "_read_format", slow_read)
+    monkeypatch.setattr(voxa.desktop.time, "monotonic", lambda: now[0])
+    assert WindowsClipboard().snapshot() == [(49162, b"49162"), (13, b"13")]
+    assert sorted(read) == [13, 49162]
+
+
+def test_one_refused_format_does_not_lose_the_others(monkeypatch):
+    written = []
+
+    def write(number, data):
+        if number == 1:
+            raise OSError
+        written.append(number)
+
+    monkeypatch.setattr(voxa.desktop, "user32", lambda: SimpleNamespace(
+        EmptyClipboard=lambda: True, RegisterClipboardFormatW=lambda name: 50_000 + len(name)))
+    monkeypatch.setattr(voxa.desktop, "_open_clipboard", nullcontext)
+    monkeypatch.setattr(voxa.desktop, "_write_format", write)
+    WindowsClipboard().restore([(1, b"a"), (13, b"b")])
+    assert 13 in written
+
+
+# A microphone that goes away
+
+def test_a_microphone_without_sound_is_reported_once_and_a_stopped_one_is_not(monkeypatch):
+    monkeypatch.setattr(voxa.audio, "LOOK_EVERY_S", 0.001)
+    recorder, lost = MicrophoneRecorder(), []
+    recorder.on_lost = lambda: lost.append(True)
+    recorder._stream = stream = object()
+    recorder._watch(stream, [time.monotonic() - 60])
+    assert lost == [True]
+    recorder._stream = None
+    recorder._watch(stream, [time.monotonic() - 60])
+    assert lost == [True]
+
+
+def test_a_sound_system_that_does_not_start_gives_a_plain_message(monkeypatch):
+    class Broken:
+        def find_spec(self, name, *_):
+            if name == "sounddevice":
+                raise RuntimeError("PortAudio did not start")
+
+    monkeypatch.delitem(sys.modules, "sounddevice", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [Broken(), *sys.meta_path])
+    with pytest.raises(VoxaError, match="sound system"):
+        MicrophoneRecorder().microphones()

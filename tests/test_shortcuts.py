@@ -5,7 +5,7 @@ from voxa import shortcuts
 from voxa.shortcuts import KeyboardHook, ShortcutMatcher, key_name
 from voxa.types import Settings
 
-CODES = {"Left Shift": 0xA0, "Left Ctrl": 0xA2, "Left Alt": 0xA4, "Left Windows": 0x5B, "Esc": 0x1B, "D": 0x44}
+CODES = {"Left Shift": 0xA0, "Left Ctrl": 0xA2, "Left Alt": 0xA4, "Left Windows": 0x5B, "Esc": 0x1B, "D": 0x44, "M": 0x4D}
 INJECTED, RELEASED = 0x10, 0x80
 
 
@@ -103,3 +103,12 @@ def test_two_physical_keys_cannot_stand_for_one_name():
     for key in ("Left Ctrl", "Left Shift", "Right Shift"):
         matcher.feed(key, True)
     assert matcher.feed("Right Shift", False) is None
+
+
+def test_the_ordinary_key_of_a_shortcut_never_reaches_the_app(keyboard):
+    keyboard.hook.matcher = ShortcutMatcher({"dictate": ("Left Ctrl", "M")})
+    assert keyboard.keys("+Left Ctrl", "+M") == [False, True]
+    keyboard.down.discard(CODES["M"])  # Windows does not count a key that was taken
+    assert keyboard.keys("+M", "+Left Ctrl", "-M", "-Left Ctrl") == [True, False, True, False]
+    assert keyboard.ran == ["dictate"]
+    assert keyboard.keys("+M", "-M") == [False, False]

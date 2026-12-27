@@ -8,6 +8,7 @@ from voxa.types import Target, VoxaError
 COPY_FROM = "code.exe"  # VS Code, the only app that may be sent Ctrl + C
 MAX_CHARS = 32_000      # about 8,000 tokens, which is as much as the cloud models are allowed to send back
 TOO_LONG = "The highlighted text is too long to edit, so highlight less of it and try again."
+TOO_SLOW = "Voxa could not see in time whether text is highlighted. Let go of the keys and try again."
 
 
 def read_selection(target: Target, automation: Callable[[], str | None], copy: Callable[[], str | None]) -> str | None:

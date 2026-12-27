@@ -3,7 +3,7 @@ import math
 from collections.abc import Callable, Iterable
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QHideEvent, QPainter, QPainterPath, QPaintEvent, QPen, QPolygonF, QWheelEvent
+from PySide6.QtGui import QColor, QHideEvent, QPainter, QPainterPath, QPaintEvent, QPalette, QPen, QPolygonF, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
@@ -282,12 +282,12 @@ class Field(Focusable, QLineEdit):
         self.setMinimumWidth(80)
         self.setSizePolicy(Expanding, Fixed)
         self.setFrame(False)
-        self._dress()
-
-    def changeEvent(self, event: QEvent) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_icon"):
-            self._dress()
+        self.setTextMargins(40 if icon else 12, 0, 12, 0)
+        # Only the background is set here. The other colors come from the window, so they change with the theme, which
+        # they do not do in a widget with a style sheet.
+        clear_background = QPalette()
+        clear_background.setBrush(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
+        self.setPalette(clear_background)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter, now = painter_for(self), theme.colors()
@@ -297,16 +297,6 @@ class Field(Focusable, QLineEdit):
             icons.paint_icon(painter, self._icon, QRectF(14, 14, 18, 18), now.muted)
         painter.end()
         super().paintEvent(event)
-
-    def _dress(self) -> None:
-        now = theme.colors()
-        style = (
-            f"QLineEdit {{ background: transparent; border: 0; padding: 0 14px 0 {42 if self._icon else 14}px; color: {now.ink};"
-            f" placeholder-text-color: {now.hint}; selection-background-color: {theme.ACCENT};"
-            f" selection-color: {theme.ON_ACCENT}; }}"
-        )
-        if self.styleSheet() != style:
-            self.setStyleSheet(style)
 
 
 class Choice(Focusable, QComboBox):

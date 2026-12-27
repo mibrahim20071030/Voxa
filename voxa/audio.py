@@ -1,6 +1,8 @@
 """The microphone: 16 kHz mono sound, handed on in small blocks. Nothing is kept or written to disk."""
 import contextlib
 import logging
+import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -12,7 +14,9 @@ log = logging.getLogger(__name__)
 
 RATE = 16_000
 BLOCK_S = 0.03
+LOST_S, LOOK_EVERY_S = 2.5, 0.5     # a microphone that is silent still sends blocks, so none at all means it is gone
 QUIET_DB, LOUD_DB = -55.0, -15.0  # what the pill shows as no sound and as full height
+NO_SOUND_SYSTEM = "Voxa could not reach the Windows sound system. Restart the laptop and try again."
 
 OnAudio = Callable[[np.ndarray], None]
 OnLevel = Callable[[float], None]
@@ -65,12 +69,15 @@ class MicrophoneRecorder:
 
     Everything that touches the sound system runs on one thread, because Windows ties the microphone to the thread
     that opened it, while recordings start and stop from different ones.
+
+    `on_lost` is called, on a thread of its own, when a recording gets no more sound.
     """
 
     def __init__(self, microphone: Callable[[], str] = lambda: ""):
         self._microphone = microphone
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voxa-microphone")
         self._stream = None
+        self.on_lost: Callable[[], None] = lambda: None
 
     def start(self, on_audio: OnAudio, on_level: OnLevel) -> None:
         self._thread.submit(self._start, on_audio, on_level).result()
@@ -89,15 +96,31 @@ class MicrophoneRecorder:
         self._stop()
         sd = _sound_system()
         name = self._microphone()
+        last = [0.0]  # when the last sound came
+
+        def heard(audio: np.ndarray) -> None:
+            last[0] = time.monotonic()
+            on_audio(audio)
+
         for _ in range(2):  # Windows sometimes refuses once, for example while a headset connects
             _look_again(sd)
             for device, settings in _ways_to_open(sd, name):
                 try:
-                    self._stream = _open(sd, device, settings, on_audio, on_level)
+                    self._stream = _open(sd, device, settings, heard, on_level)
+                    last[0] = time.monotonic()
+                    threading.Thread(target=self._watch, args=(self._stream, last), name="voxa-listening", daemon=True).start()
                     return
                 except (sd.PortAudioError, ValueError) as error:
                     log.info("The microphone did not open this way: %s", error)
         raise VoxaError(self._problem(sd, name))
+
+    def _watch(self, stream, last: list[float]) -> None:
+        while self._stream is stream:
+            time.sleep(LOOK_EVERY_S)
+            if self._stream is stream and time.monotonic() - last[0] > LOST_S:
+                log.warning("The microphone sends no more sound")
+                self.on_lost()
+                return
 
     def _problem(self, sd, name: str) -> str:
         if not any(device["max_input_channels"] for device in sd.query_devices()):
@@ -120,14 +143,17 @@ class MicrophoneRecorder:
         sd = _sound_system()
         if not self._stream:
             _look_again(sd)
-        return list(_inputs(sd))
+        try:
+            return list(_inputs(sd))
+        except sd.PortAudioError as error:
+            raise VoxaError(NO_SOUND_SYSTEM) from error
 
 
 def _sound_system():
     try:
         import sounddevice
-    except (ImportError, OSError) as error:
-        raise VoxaError("Voxa could not reach the Windows sound system. Restart the laptop and try again.") from error
+    except Exception as error:  # it starts the sound system while it is imported, and has an error type of its own
+        raise VoxaError(NO_SOUND_SYSTEM) from error
     return sounddevice
 
 
@@ -141,7 +167,7 @@ def _look_again(sd) -> None:
     try:
         sd._initialize()
     except sd.PortAudioError as error:
-        raise VoxaError("Voxa could not reach the Windows sound system. Restart the laptop and try again.") from error
+        raise VoxaError(NO_SOUND_SYSTEM) from error
 
 
 def _inputs(sd) -> dict[str, int]:

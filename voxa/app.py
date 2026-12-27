@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from typing import Protocol
 
-from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QFileDialog
 
@@ -43,6 +43,7 @@ log = logging.getLogger(__name__)
 HIDDEN = "--hidden"  # Windows starts Voxa with this, so only the icon near the clock appears
 PURGE_EVERY_MS = 60 * 60 * 1000
 NOTHING = "nothing"  # the action of a shortcut that is paused
+SPEECH_BROKE = "Speech could not be started. Restart Voxa, and install it again if that does not help."
 DOWNLOAD_BROKE = "Something went wrong with the download, so restart Voxa and try again."
 
 
@@ -123,7 +124,9 @@ class VoxaApp(QObject):
         super().__init__()
         self._parts, self._store = parts, parts.store
         self._paused: set[str] = set()  # who wants the shortcuts quiet: "settings", "setup"
+        self._away = False  # True while the user is in another app, where the shortcuts must work
         self._setup: SetupWindow | None = None
+        self._setup_wants_sound = False
         self._setup_sound = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voxa-setup")  # one at a time, in order
         self._phase = Phase.IDLE
         self._speech_ready = threading.Event()
@@ -151,6 +154,7 @@ class VoxaApp(QObject):
         self._download_moved.connect(self._show_progress)
         self._download_ended.connect(self._after_download)
         self._store.on_change = self._settings_changed.emit
+        QGuiApplication.instance().applicationStateChanged.connect(self._follow_focus)
         self._purging = QTimer(self, interval=PURGE_EVERY_MS)
         self._purging.timeout.connect(lambda: parts.run(self._purge))
 
@@ -184,6 +188,7 @@ class VoxaApp(QObject):
 
     def stop(self) -> None:
         self._closing = True
+        QGuiApplication.instance().applicationStateChanged.disconnect(self._follow_focus)
         self._store.on_change = lambda before, after: None
         self.tray.hide()
         self.pill.hide()
@@ -203,8 +208,10 @@ class VoxaApp(QObject):
                 log.warning("Warming up failed: %s", type(error).__name__)
         try:
             self._parts.load_speech()
-        except VoxaError as error:
-            self.pill.show_state(State(Phase.FAILED, message=str(error)))
+        except Exception as error:  # noqa: BLE001 - else nobody would hear about it, and the writing model would wait
+            log.error("Speech could not be started: %s", type(error).__name__)
+            message = str(error) if isinstance(error, VoxaError) else SPEECH_BROKE
+            self.pill.show_state(State(Phase.FAILED, message=message))
         self._speech_ready.set()  # also after a failure: the writing model does not need speech
         if self._store.settings().writing_model == "local" and not self._parts.downloads.missing("writing"):
             self._parts.server.start()  # after speech, which must get its place on the GPU first
@@ -351,19 +358,36 @@ class VoxaApp(QObject):
         self.open_window()
 
     def _setup_listens(self, on: bool) -> None:
+        self._setup_wants_sound = on
         self._pause("setup", on)
-        level = self._setup.set_level
+        self._switch_setup_sound()
+
+    def _switch_setup_sound(self) -> None:
+        """The microphone is on only while the user looks at the microphone step."""
+        on, level = self._setup_wants_sound and not self._away, self._setup.set_level
 
         def switch() -> None:
             try:
                 if on:
-                    self._parts.recorder.start(lambda audio: None, level)
+                    self.controller.lend_microphone(level)
                 else:
-                    self._parts.recorder.stop()
+                    self.controller.take_back_microphone()
+                    level(0)
             except VoxaError as error:
                 self.pill.show_state(State(Phase.FAILED, message=str(error)))
 
         self._setup_sound.submit(switch)
+
+    def _follow_focus(self, state: Qt.ApplicationState) -> None:
+        """In another app the shortcuts work, whatever was left open in Voxa. Back in Voxa, that goes on."""
+        away = state != Qt.ApplicationState.ApplicationActive
+        if away == self._away:
+            return
+        self._away = away
+        if self._paused:
+            self.hook.matcher = self._matcher()
+        if self._setup and self._setup_wants_sound:
+            self._switch_setup_sound()
 
     # Recording. Called from other threads, so these return at once.
 
@@ -383,7 +407,7 @@ class VoxaApp(QObject):
     # Settings
 
     def _matcher(self) -> object:
-        if self._paused:
+        if self._paused and not self._away:
             return PausedMatcher()
         settings = self._store.settings()
         return ShortcutMatcher({"dictate": settings.dictate_keys, "write": settings.write_keys})
@@ -526,7 +550,10 @@ def main() -> int:
     app = VoxaApp(real_parts(store))
     outside.opened.connect(app.open_window)
     outside.quit_asked.connect(app.quit)
-    start_with_windows(store.settings().start_with_windows)
+    try:
+        start_with_windows(store.settings().start_with_windows)
+    except VoxaError as error:  # a company rule may forbid it, and Voxa works without it
+        log.warning("Starting with Windows could not be set: %s", error)
     app.start(hidden=HIDDEN in sys.argv)
     code = qt.exec()
     app.stop()

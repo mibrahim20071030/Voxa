@@ -134,6 +134,7 @@ class KeyboardHook:
         self._on_action, self._on_escape = on_action, on_escape
         self._codes: dict[str, int] = {}  # the Windows code of each key seen, by name
         self._esc_taken = False
+        self._taken: set[str] = set()  # ordinary keys that ran a shortcut and are still down
         self._work: queue.SimpleQueue[Callable[[], None] | None] = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
         self._thread_id = 0
@@ -165,14 +166,16 @@ class KeyboardHook:
         self._forget_released(name)
         if name == "Esc" and self._takes_esc(down):
             return True
-        matcher = self.matcher
-        action = matcher.feed(name, down)
-        if action is None:
-            return False
-        self._work.put(lambda: self._on_action(action))
-        if not down:  # a modifier-only shortcut: another key in between keeps the Start menu and menu bars closed
-            send_keys((MASK_KEY, True), (MASK_KEY, False))
-        return False
+        action = self.matcher.feed(name, down)
+        if action is not None:
+            self._work.put(lambda: self._on_action(action))
+            send_keys((MASK_KEY, True), (MASK_KEY, False))  # keeps the Start menu and menu bars closed
+            if down:  # an ordinary key: the app in front must not see it too, or Ctrl + M would press Enter
+                self._taken.add(name)
+        taken = name in self._taken  # also while Windows repeats it, and when it is released
+        if not down:
+            self._taken.discard(name)
+        return taken
 
     def _takes_esc(self, down: bool) -> bool:
         """Esc cancels while Voxa is busy. Ctrl + Shift + Esc and the like still belong to Windows."""
@@ -188,7 +191,7 @@ class KeyboardHook:
 
     def _forget_released(self, current: str) -> None:
         """Releases on the lock screen and in administrator prompts are never seen, so ask Windows."""
-        others = self.matcher.held - {current}
+        others = self.matcher.held - {current} - self._taken  # Windows does not know that a taken key is down
         if any(name in self._codes and not key_is_down(self._codes[name]) for name in others):
             self.matcher.reset()
 

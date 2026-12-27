@@ -7,7 +7,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"  # draw in memory, so no window open
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QKeyEvent, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
@@ -22,6 +22,7 @@ from voxa.ui.services import Services
 from voxa.ui.settings_page import microphone_choices
 from voxa.ui.setup_window import SetupWindow
 from voxa.ui.stats_page import duration
+from voxa.ui.widgets import Field
 
 CTRL, SHIFT, ALT = 0x11, 0x10, 0x12  # Windows virtual key codes
 RIGHT_SIDE = 0x100  # what Windows adds to the scan code of the right Ctrl and Alt
@@ -332,3 +333,16 @@ def test_days_times_and_durations_read_naturally():
         "Today", "Yesterday", "Monday, January 12", "December 15, 2025"]
     assert [clock_time(datetime(2026, 1, 14, hour, 5)) for hour in (0, 9, 12, 23)] == ["12:05 AM", "9:05 AM", "12:05 PM", "11:05 PM"]
     assert [duration(minutes) for minutes in (0, 17, 60, 129)] == ["0 min", "17 min", "1 h", "2 h 9 min"]
+
+
+@pytest.mark.parametrize("before, after", [("light", "dark"), ("dark", "light")])
+def test_typed_text_can_be_read_after_the_theme_changes(qt, before, after):
+    window = QWidget()
+    theme.use(before)
+    theme.dress(window)
+    field = Field("any", "Any", parent=window)
+    window.show()
+    theme.use(after)
+    qt.processEvents()
+    assert field.palette().color(QPalette.ColorRole.Text).name() == theme.colors().ink
+    theme.use("light")

@@ -237,7 +237,27 @@ Best regards,
 
 def test_blanks_are_never_pasted():
     assert writer_that_gets(EMAIL).write("an email to my professor") == (
-        "Subject: Extension\n\nDear Professor,\n\nI was sick. Thank you.\n\nBest regards,")
+        "Subject: Extension\n\nDear Professor,\n\nI was sick. I will submit the report. Thank you.\n\nI will send it.\n\nBest regards,")
+
+
+@pytest.mark.parametrize("text, left", [
+    ("The demo with Dr. Lee starts at 3 p.m. on [Date], so please bring the report.",
+     "The demo with Dr. Lee starts at 3 p.m., so please bring the report."),
+    ("Please email Dr. Lee by [date], or call.", "Please email Dr. Lee, or call."),
+    ("By [date], I will be done.", "I will be done."),
+    ("Hi. My name is [Your Name] and I am a student.", "Hi. I am a student."),
+    ("Can we meet at [time] or [time]?", "Can we meet?"),
+])
+def test_only_the_blank_goes_and_the_rest_of_the_sentence_stays(text, left):
+    assert writer_that_gets(text).write("something") == left
+
+
+def test_a_claude_key_for_a_whole_organization_gets_the_right_advice():
+    def refused(url, headers, body, timeout):
+        raise HttpError(400)
+
+    with pytest.raises(ModelError, match="one workspace"):
+        ClaudeModel("key", refused).complete("system", "user")
 
 
 @pytest.mark.parametrize("text", [

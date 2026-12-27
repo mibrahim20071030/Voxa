@@ -17,9 +17,12 @@ FENCE = re.compile(r"\A```[^\n`]*\n(.*)```\Z", re.DOTALL)
 QUOTES = ('""', "“”")
 # "[Your Name]" and the like. Not "[x]", "[1]", a link, or anything else that may belong to the text.
 BLANK = r"\[(?:[\w'’]+ ){0,3}(?:names?|date|day|time|title|company|address|number|position|phone|email|location|reason)\](?!\()"
-BLANK_ALONE = re.compile(rf"^[ \t]*(?:{BLANK}[ \t,]*)+$\n?", re.IGNORECASE | re.MULTILINE)
+BLANK_ALONE = re.compile(rf"^[ \t]*(?:{BLANK}[ \t,.]*)+$\n?", re.IGNORECASE | re.MULTILINE)
 GREETING = re.compile(rf"^([^\n.!?\[]*?)[ \t]*{BLANK}(?=,?[ \t]*$)", re.IGNORECASE | re.MULTILINE)  # "Dear Professor [Name],"
-BLANK_SENTENCE = re.compile(rf"(?:[^\s.!?\[][^\n.!?\[]*)?{BLANK}[^\n.!?]*(?:[.!?]+[ \t]*|$)", re.IGNORECASE | re.MULTILINE)
+INTRODUCING = re.compile(rf"\b(?:my name is|this is|i am|i['’]m)[ \t]+{BLANK}(?:[ \t]+and\b|[,.!])?[ \t]*", re.IGNORECASE)
+_LEADS_TO = (r"(?:(?:on|at|by|in|for|to|from|of|until|till|before|after|since|around|with|and|or|the|your|my|our)[ \t]+)*")
+BLANK_FIRST = re.compile(rf"^([ \t]*){_LEADS_TO}{BLANK}[ \t,]*", re.IGNORECASE | re.MULTILINE)
+BLANK_INSIDE = re.compile(rf"[ \t]+{_LEADS_TO}{BLANK}|{BLANK}", re.IGNORECASE)  # with the small words before it: " by [Date]"
 
 
 class Writer:
@@ -75,10 +78,14 @@ def mentioned(files: list[str], text: str) -> list[str]:
 
 
 def without_blanks(text: str) -> str:
-    """Take out the blanks that models leave for the user to fill in, because the text is pasted without a check."""
+    """Take out the blanks that models leave for the user to fill in, because the text is pasted without a check.
+
+    Only the blank and the small words that lead to it go. The rest of the sentence may hold what the user asked for.
+    """
     if not re.search(BLANK, text, re.IGNORECASE):
         return text
-    text = BLANK_SENTENCE.sub("", GREETING.sub(r"\1", BLANK_ALONE.sub("", text)))
+    for blank, rest in ((BLANK_ALONE, ""), (GREETING, r"\1"), (INTRODUCING, ""), (BLANK_FIRST, r"\1"), (BLANK_INSIDE, "")):
+        text = blank.sub(rest, text)
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE)).strip()
 
 

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from voxa.controller import Controller
-from voxa.types import ModelError, Phase, Settings, Target
+from voxa.types import ModelError, Phase, Settings, Snippet, Target, VoxaError
 
 WORD = Target(hwnd=1, process="WINWORD.EXE", app="Word", is_terminal=False)
 AUDIO = np.zeros(480, dtype=np.float32)
@@ -18,7 +18,7 @@ class Computer:
     def __init__(self, **settings):
         self.current, self.during = Settings(**settings), {}
         self.content, self.pasted, self.entries, self.live_calls, self.levels = "copied earlier", [], [], [], []
-        self.states, self.threads = [], []
+        self.states, self.threads, self.saved = [], [], []
         self.on_audio = self.on_level = None
         self.controller = Controller(
             recorder=self.Recorder(self), live=self.Live(self), desktop=self, clipboard=self, store=self, writer=self,
@@ -115,7 +115,10 @@ class Computer:
         return []
 
     def snippets(self):
-        return []
+        return self.saved
+
+    def prompt(self, text, files):
+        return "Rewritten."
 
     def write(self, request):
         self.step("write")
@@ -235,3 +238,76 @@ def test_the_message_after_a_failure_can_be_closed():
     assert computer.phase == Phase.FAILED
     computer.controller.cancel()
     assert computer.phase == Phase.IDLE
+
+
+def test_a_text_that_cannot_be_pasted_is_kept_in_the_history():
+    computer = Computer()
+
+    def busy(text):
+        raise VoxaError("Another app is using the clipboard.")
+
+    computer.write_text = busy
+    computer.press()
+    computer.press()
+    computer.join()
+    assert (computer.pasted, computer.entries) == ([], ["Hello there."])
+    assert (computer.phase, "history" in computer.controller.state.message) == (Phase.FAILED, True)
+
+
+def test_a_snippet_is_pasted_as_saved_in_prompt_mode():
+    computer = Computer(prompt_mode=True)
+    for saved, pasted in (([], "Rewritten."), ([Snippet("hello there", "me@example.com")], "me@example.com")):
+        computer.saved = saved
+        computer.press()
+        computer.press()
+        computer.join()
+        assert computer.pasted[-1] == pasted
+
+
+def test_a_microphone_that_goes_away_still_gives_the_words_so_far():
+    computer = Computer()
+    computer.press()
+    computer.controller.recorder.on_lost()
+    computer.join()
+    assert computer.pasted == ["Hello there."]
+    assert (computer.phase, "microphone" in computer.controller.state.message) == (Phase.FAILED, True)
+    computer.controller.recorder.on_lost()  # nothing is recording now
+    assert computer.pasted == ["Hello there."]
+
+
+def test_a_problem_with_showing_the_state_does_not_leave_the_microphone_on():
+    computer, stops = Computer(), []
+    computer.press()
+    computer.during["stop"] = lambda: stops.append(True)
+
+    def broken(state):
+        raise VoxaError("The data file is busy.")
+
+    computer.controller._on_state = broken
+    computer.press()
+    computer.join()
+    assert (stops, computer.pasted, computer.phase) == ([True], ["Hello there."], Phase.IDLE)
+
+
+def test_a_busy_data_file_does_not_lose_the_words():
+    computer = Computer()
+    computer.press()
+
+    def busy():
+        raise VoxaError("The data file is busy.")
+
+    computer.settings = computer.words = computer.snippets = busy
+    computer.press()
+    computer.join()
+    assert computer.pasted == ["Hello there."]
+
+
+def test_lending_the_microphone_finishes_a_recording_and_never_stops_one():
+    computer, stops = Computer(), []
+    computer.press()
+    computer.during["stop"] = lambda: stops.append(True)
+    computer.controller.take_back_microphone()
+    assert stops == []
+    computer.controller.lend_microphone(lambda level: None)
+    computer.join()
+    assert computer.pasted == ["Hello there."]

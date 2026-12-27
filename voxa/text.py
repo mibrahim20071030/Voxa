@@ -2,7 +2,9 @@
 import os
 import re
 import stat
+import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import accumulate, islice
@@ -18,12 +20,18 @@ NUMBERS = {word: str(number) for number, word in enumerate([
 
 def clean(text: str, *, exact: bool, words: list[str], snippets: list[Snippet], files: list[str]) -> str:
     """Everything that happens to a dictation before it is pasted. `exact` keeps the ums."""
-    without_ums = remove_fillers(text)
-    for said in (text, without_ums):
-        snippet = match_snippet(said, snippets)
-        if snippet is not None:
-            return snippet
-    return fix_file_names(apply_dictionary(text if exact else without_ums, words), files)
+    snippet = find_snippet(text, snippets)
+    if snippet is not None:
+        return snippet
+    return fix_file_names(apply_dictionary(text if exact else remove_fillers(text), words), files)
+
+
+def find_snippet(text: str, snippets: list[Snippet]) -> str | None:
+    """The saved text when only its phrase was said, with or without ums."""
+    if not snippets:
+        return None
+    found = match_snippet(text, snippets)
+    return match_snippet(remove_fillers(text), snippets) if found is None else found
 
 
 # --- Ums ---
@@ -489,6 +497,39 @@ def project_files(folder: str, limit: int = 5000) -> list[str]:
             elif _is_open_folder(entry):
                 waiting.append(entry.path)
     return list(names)
+
+
+class ProjectFiles:
+    """The file names of the project, looked up while the user talks, so that a slow folder never holds up a paste."""
+
+    def __init__(self, scan: Callable[[str], list[str]] = project_files):
+        self._scan, self._lock = scan, threading.Lock()
+        self._found: dict[str, list[str]] = {}
+        self._running: dict[str, threading.Event] = {}
+
+    def refresh(self, folder: str) -> None:
+        """Start looking, and return at once. Does nothing while the last look at this folder still runs."""
+        with self._lock:
+            if not folder.strip() or folder in self._running:
+                return
+            self._running[folder] = threading.Event()
+        threading.Thread(target=self._look, args=(folder,), name="voxa-files", daemon=True).start()
+
+    def names(self, folder: str, wait_s: float = 0.2) -> list[str]:
+        """The names found last. Waits a moment when a look is under way."""
+        if folder not in self._found:
+            self.refresh(folder)
+        running = self._running.get(folder)
+        if running:
+            running.wait(wait_s)
+        return self._found.get(folder, [])
+
+    def _look(self, folder: str) -> None:
+        try:
+            self._found[folder] = self._scan(folder)
+        finally:
+            with self._lock:
+                self._running.pop(folder).set()
 
 
 def _entries(folder: str, most: int) -> list[os.DirEntry]:

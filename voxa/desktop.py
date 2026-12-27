@@ -5,12 +5,12 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from functools import lru_cache
 from pathlib import PureWindowsPath
 
-from voxa.selection import MAX_CHARS, copied_highlight, may_copy, read_selection, too_long
+from voxa.selection import MAX_CHARS, TOO_SLOW, copied_highlight, may_copy, read_selection, too_long
 from voxa.types import Target, VoxaError
 
 log = logging.getLogger(__name__)
@@ -31,6 +31,9 @@ LATE_COPY_S = 2.0      # how long VS Code may take to copy and still get the use
 RESTORE_TRIES = 3
 CLIPBOARD_TRIES, CLIPBOARD_PAUSE_S = 20, 0.025
 SNAPSHOT_S = 0.5       # an app may be slow to hand over what it copied
+REACT_S = 3.0          # how long a busy app may take to react to a paste
+COPY_MARGIN_S = 0.1    # so that the answer of the copying thread is not missed by a moment
+_ERROR_TIMEOUT = 1460
 
 
 def app_name(process: str, title: str) -> str:
@@ -105,6 +108,8 @@ def user32():
         "InternalGetWindowText": (ctypes.c_int, wintypes.HWND, text, ctypes.c_int),
         "GetClassNameW": (ctypes.c_int, wintypes.HWND, text, ctypes.c_int),
         "IsIconic": (wintypes.BOOL, wintypes.HWND),
+        "SendMessageTimeoutW": (wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                wintypes.UINT, wintypes.UINT, pointer),
         "ShowWindowAsync": (wintypes.BOOL, wintypes.HWND, ctypes.c_int),
         "CreateWindowExW": (wintypes.HWND, wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
                             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HMENU,
@@ -216,6 +221,12 @@ class Screen:
         with _open_process(self.process_id(hwnd)) as process:
             return not process or _is_admin(process) is not False
 
+    def reacts(self, hwnd: int, limit_s: float) -> bool:
+        """False when the window does nothing for this long, because its app is frozen."""
+        ctypes.set_last_error(0)
+        answered = user32().SendMessageTimeoutW(hwnd, 0, 0, 0, 0, round(limit_s * 1000), ctypes.byref(ctypes.c_size_t()))
+        return bool(answered) or ctypes.get_last_error() != _ERROR_TIMEOUT
+
     def bring_to_front(self, hwnd: int) -> None:
         if user32().IsIconic(hwnd):
             user32().ShowWindowAsync(hwnd, 9)  # SW_RESTORE
@@ -257,14 +268,14 @@ class Automation:
         self._thread: threading.Thread | None = None
 
     def ask(self, question: Callable[[object], object], limit_s: float) -> object | None:
-        """What `question(uiautomation)` returns, or None when it fails or takes too long."""
+        """What `question(uiautomation)` returns, or None when it fails. Raises TimeoutError when it takes too long."""
         self._start()
         answer: queue.SimpleQueue = queue.SimpleQueue()
         self._questions.put((question, answer, time.monotonic() + limit_s))
         try:
             return answer.get(timeout=limit_s)
         except queue.Empty:
-            return None
+            raise TimeoutError from None
 
     def _start(self) -> None:
         with self._lock:
@@ -355,10 +366,15 @@ class WindowsDesktop:
         self._sleep, self._clock = sleep, clock
         self._clipboard = clipboard or WindowsClipboard()
         self._copying = threading.Lock()  # held until the user's clipboard is back
+        self._active = 0  # the window that `activate` brought to the front; keys go nowhere else
 
     def warm_up(self) -> None:
         """Load UI Automation ahead of time. Call it after the QApplication exists, because both set the screen scaling."""
-        threading.Thread(target=self._automation.ask, args=(lambda library: None, 30), daemon=True).start()
+        def load() -> None:
+            with suppress(TimeoutError):
+                self._automation.ask(lambda library: None, 30)
+
+        threading.Thread(target=load, daemon=True).start()
 
     def foreground(self) -> Target:
         hwnd = self._screen.front()
@@ -372,73 +388,107 @@ class WindowsDesktop:
         if self._screen.refuses_keys(target.hwnd):
             return False
         try:
-            return self._bring_to_front(target.hwnd)
+            in_front = self._bring_to_front(target.hwnd)
+            self._active = target.hwnd if in_front else 0
+            return in_front
         except OSError as error:  # Windows refused the key presses this needs
             log.warning("The window could not be brought back: %s", type(error).__name__)
             return False
 
     def press_paste(self) -> None:
-        self._wait_for_release()
+        """Raises OSError when nothing was pressed, or when the app is frozen and has not read the clipboard yet."""
+        front = self._ready_window()
         keys = [_CTRL, _V]
-        if self._process(self._screen.front()).lower() in SHIFT_PASTE_TERMINALS:
+        if self._process(front).lower() in SHIFT_PASTE_TERMINALS:
             keys = [_CTRL, _SHIFT, _V]
         self._screen.send_keys(*((key, True) for key in keys), *((key, False) for key in reversed(keys)))
+        if not self._screen.reacts(front, REACT_S):
+            raise TimeoutError("the app does not react")
 
     def press_enter(self) -> None:
-        self._wait_for_release()
+        self._ready_window()
         self._screen.send_keys((_ENTER, True), (_ENTER, False))
 
+    def _ready_window(self) -> int:
+        """The window in front, once no shortcut key is held. The user may have switched windows meanwhile."""
+        self._wait_for_release()
+        front = self._screen.front()
+        if self._active and front != self._active:
+            raise OSError("another window came to the front")
+        return front
+
     def selection(self, target: Target) -> str | None:
-        """Raises VoxaError when the highlighted text is too long to edit."""
+        """Raises VoxaError when the highlighted text is too long to edit, or when there is no answer in time.
+
+        Taking "no answer" for "nothing highlighted" would write new text over the highlight.
+        """
         too_late = self._clock() + SELECTION_S
         process_id = self._screen.process_id(target.hwnd)
         limit_s = VS_CODE_ANSWER_S if may_copy(target) else SELECTION_S
-        return read_selection(
-            target,
-            automation=lambda: self._automation.ask(lambda library: _highlighted(library, process_id), limit_s),
-            copy=lambda: self._copy_in_time(target, too_late))
+
+        def automation() -> str | None:
+            try:
+                return self._automation.ask(lambda library: _highlighted(library, process_id), limit_s)
+            except TimeoutError:
+                if may_copy(target):  # a copy can still tell
+                    return None
+                raise
+
+        try:
+            return read_selection(target, automation, copy=lambda: self._copy_in_time(target, too_late))
+        except TimeoutError as error:
+            raise VoxaError(TOO_SLOW) from error
 
     def _copy_in_time(self, target: Target, too_late: float) -> str | None:
-        """Copy on another thread, which still puts the clipboard back when VS Code answers after the time is up."""
+        """Copy on another thread, which still puts the clipboard back when VS Code answers after the time is up.
+
+        Raises TimeoutError when it could not find out.
+        """
         if not self._copying.acquire(blocking=False):  # the last copy is still being cleaned up
-            return None
+            raise TimeoutError
         answer: queue.SimpleQueue = queue.SimpleQueue()
 
         def work() -> None:
-            text = None
             try:
-                text = self._copy_highlight(target, too_late)
+                self._copy_highlight(target, too_late, answer.put)
             except Exception as error:  # noqa: BLE001
                 log.warning("Copying the highlighted text failed: %s", type(error).__name__)
+                answer.put(TimeoutError())  # not read when the answer was already given
             finally:
                 self._copying.release()
-                answer.put(text)
 
         threading.Thread(target=work, name="voxa-copy", daemon=True).start()
         try:
-            return answer.get(timeout=max(0, too_late - self._clock()))
+            found = answer.get(timeout=max(0, too_late - self._clock()) + COPY_MARGIN_S)
         except queue.Empty:
-            return None
+            raise TimeoutError from None
+        if isinstance(found, TimeoutError):
+            raise found
+        return found
 
-    def _copy_highlight(self, target: Target, too_late: float) -> str | None:
+    def _copy_highlight(self, target: Target, too_late: float, tell: Callable[[str | None], None]) -> None:
+        """Gives the answer to `tell` before it puts the clipboard back, which may take longer."""
         if not self._wait_until(lambda: not self._held(), too_late - self._clock()):
-            return None
+            raise TimeoutError
         before = self._clipboard.snapshot()
         number = self._clipboard.sequence()  # after the snapshot, because reading can make an app add its data
         if not self._in_editor(target):
-            return None
+            raise TimeoutError
         # From here to the key press nothing may be slow, or the focus could have moved to a terminal.
         if self._held() or self._clipboard.sequence() != number or self._clock() >= too_late:
-            return None
+            raise TimeoutError
 
         def copied() -> bool:
             return self._clipboard.sequence() != number and self._copied_by(target)
 
         try:
             self._screen.send_keys((_CTRL, True), (_C, True), (_C, False), (_CTRL, False))
-            if not self._wait_until(copied, too_late - self._clock()):
-                return None
-            return copied_highlight(*self._clipboard.read_copy())
+            if self._wait_until(copied, too_late - self._clock()):
+                tell(copied_highlight(*self._clipboard.read_copy()))
+            elif self._screen.reacts(target.hwnd, COPY_MARGIN_S / 2):
+                tell(None)  # VS Code is not busy, so there was nothing to copy
+            else:
+                tell(TimeoutError())
         finally:
             self._undo_copy(before, copied)
 
@@ -483,7 +533,10 @@ class WindowsDesktop:
 
     def _vs_code_terminal(self, hwnd: int) -> bool:
         process_id = self._screen.process_id(hwnd)
-        names = self._automation.ask(lambda library: _focus_class_names(library, process_id), FOCUS_CHECK_S)
+        try:
+            names = self._automation.ask(lambda library: _focus_class_names(library, process_id), FOCUS_CHECK_S)
+        except TimeoutError:
+            names = None
         return in_vs_code_terminal(names or []) is not False  # not sure means terminal, the safe answer
 
     def _wait_for_release(self) -> None:
@@ -515,6 +568,10 @@ _NOT_IN_HISTORY = ("CanIncludeInClipboardHistory", "CanUploadToCloudClipboard")
 _CHROMIUM_DATA = "Chromium Web Custom MIME Data Format"  # what a page, or VS Code, adds for itself
 _NO = bytes(4)  # the number 0
 _MOVEABLE = 0x0002
+_FILES = 15
+_MOST_USEFUL = (_CF_UNICODETEXT, _FILES)  # and HTML: always kept, however slow the app is
+_USEFUL_NAMES = ("HTML Format", "Rich Text Format", "PNG")
+_PICTURES = (8, 17)
 
 Contents = list[tuple[int, bytes]]
 
@@ -525,24 +582,32 @@ def can_copy_format(number: int, name: str) -> bool:
 
 class WindowsClipboard:
     def snapshot(self) -> Contents:
-        """Everything on the clipboard that can be copied: text, pictures, files, HTML and so on."""
-        contents: Contents = []
+        """Everything on the clipboard that can be copied: text, pictures, files, HTML and so on.
+
+        Some apps make each format only when asked, which can be slow. The most useful ones are read first, and the
+        rest only while there is time.
+        """
+        found: dict[int, bytes] = {}
         with _open_clipboard():
-            number, too_late = 0, time.monotonic() + SNAPSHOT_S
-            while (number := user32().EnumClipboardFormats(number)) and time.monotonic() < too_late:
+            too_late, names, number = time.monotonic() + SNAPSHOT_S, {}, 0
+            while number := user32().EnumClipboardFormats(number):
                 name = _format_name(number)
-                if not can_copy_format(number, name):
-                    continue
+                if can_copy_format(number, name):
+                    names[number] = name
+            for number in sorted(names, key=lambda number: _usefulness(number, names[number])):
+                if _usefulness(number, names[number]) > 0 and time.monotonic() >= too_late:
+                    log.warning("Not every format on the clipboard could be saved in time")
+                    break
                 data = _read_format(number)
-                if data or name == _NOT_FOR_MONITORS:  # for this one, being there is what counts
-                    contents.append((number, data or _NO))
-        return contents
+                if data or names[number] == _NOT_FOR_MONITORS:  # for this one, being there is what counts
+                    found[number] = data or _NO
+        return [(number, found[number]) for number in names if number in found]  # apps take the first one they know
 
     def restore(self, snapshot: Contents) -> None:
         """Put a snapshot back. Windows clipboard history has seen it before, so it is not added again."""
         marks = [(number, _NO) for number in map(_format_number, _NOT_IN_HISTORY)] if snapshot else []
         marked = {number for number, _ in marks}
-        _replace([item for item in snapshot if item[0] not in marked] + marks)
+        _replace([item for item in snapshot if item[0] not in marked] + marks, skip_refused=True)
 
     def write_text(self, text: str) -> None:
         data = text.encode("utf-16-le", "surrogatepass") + b"\0\0"
@@ -567,6 +632,13 @@ class WindowsClipboard:
     def owner(self) -> int:
         """The window that copied last, or 0. Voxa's own is gone right after it wrote, so that counts as 0."""
         return user32().GetClipboardOwner() or 0
+
+
+def _usefulness(number: int, name: str) -> int:
+    """0 for the formats that must be kept, then 1, 2 and 3."""
+    if number in _MOST_USEFUL or name in ("HTML Format", _NOT_FOR_MONITORS):
+        return 0
+    return 1 if name in _USEFUL_NAMES else 2 if number in _PICTURES else 3
 
 
 def _decode(data: bytes | None) -> str | None:
@@ -599,12 +671,17 @@ def _open_clipboard():
             user32().DestroyWindow(window)
 
 
-def _replace(contents: Contents) -> None:
+def _replace(contents: Contents, skip_refused: bool = False) -> None:
     with _open_clipboard():
         if not user32().EmptyClipboard():
             raise _last_error()
         for number, data in contents:
-            _write_format(number, data)
+            try:
+                _write_format(number, data)
+            except OSError:
+                if not skip_refused:
+                    raise
+                log.warning("Windows refused one format of the clipboard")
 
 
 def _format_name(number: int) -> str:

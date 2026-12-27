@@ -20,7 +20,9 @@ class ClaudeModel:
             "system": system,
             "messages": [{"role": "user", "content": user}],
         }
-        reply = ask_cloud(NAME, self._key, self._post, URL, headers, body)
+        # A key for a whole organization gets a 400, because Voxa does not say which workspace to use.
+        advice = "so check that the API key was made for one workspace, or try a shorter text"
+        reply = ask_cloud(NAME, self._key, self._post, URL, headers, body, advice)
         return read_reply(NAME, reply, _text, lambda reply: reply["stop_reason"])
 
 

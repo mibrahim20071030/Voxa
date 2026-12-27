@@ -2,10 +2,12 @@
 import io
 import os
 import wave
+from types import SimpleNamespace
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel
 
 import voxa.app
@@ -316,3 +318,61 @@ def test_sounds_only_play_when_switched_on(make, on, expected):
 def test_the_tone_is_a_real_sound_file():
     with wave.open(io.BytesIO(tone(440))) as sound:
         assert sound.getnframes() > 1000
+
+
+def test_shortcuts_work_in_other_apps_while_new_keys_are_picked(make):
+    app = make()
+    app.start()
+    app.window.shortcut_listening.emit(True)
+    app._follow_focus(Qt.ApplicationState.ApplicationInactive)
+    assert isinstance(app.hook.matcher, ShortcutMatcher)
+    app._follow_focus(Qt.ApplicationState.ApplicationActive)
+    assert isinstance(app.hook.matcher, PausedMatcher)
+
+
+def test_setup_lets_go_of_the_microphone_while_the_user_is_in_another_app(make):
+    app = make(setup_done=False)
+    app.start()
+    app._setup_sound.submit(lambda: None).result()
+    assert app.calls[-1] == "recorder.start"
+    app._follow_focus(Qt.ApplicationState.ApplicationInactive)
+    app._setup_sound.submit(lambda: None).result()
+    assert app.calls[-1] == "recorder.stop"
+    assert isinstance(app.hook.matcher, ShortcutMatcher)
+    app._follow_focus(Qt.ApplicationState.ApplicationActive)
+    app._setup_sound.submit(lambda: None).result()
+    assert app.calls[-1] == "recorder.start"
+
+
+def test_opening_setup_during_a_dictation_keeps_the_words(make):
+    app = make()
+    app.start()
+    app.hook.on_action("dictate")
+    app.open_setup()
+    app._setup_sound.submit(lambda: None).result()
+    assert [entry.text for entry in app.store.history()] == ["hello"]
+
+
+def test_an_unexpected_speech_error_is_shown_and_the_writing_model_still_starts(make, qt):
+    app = make(speech_error=OSError("a file is blocked"))
+    app.start()
+    qt.processEvents()
+    assert app.pill.isVisible() and "server.start" in app.calls
+
+
+def test_voxa_opens_when_windows_refuses_to_start_it_by_itself(monkeypatch, tmp_path, qt):
+    def refuse(on):
+        raise VoxaError("Windows refused.")
+
+    started = []
+    for name, stand_in in {
+        "claim": lambda *_: True, "listen": lambda *_: None, "data_folder": lambda: tmp_path, "_log_to_file": lambda: None,
+        "QApplication": lambda _: SimpleNamespace(
+            setApplicationName=lambda _: None, setQuitOnLastWindowClosed=lambda _: None, exec=lambda: 0),
+        "real_parts": lambda store: None, "start_with_windows": refuse,
+        "VoxaApp": lambda parts: SimpleNamespace(
+            open_window=lambda: None, quit=lambda: None, stop=lambda: None, start=lambda hidden: started.append(hidden)),
+    }.items():
+        monkeypatch.setattr(voxa.app, name, stand_in)
+    assert voxa.app.main() == 0
+    assert started

@@ -76,7 +76,7 @@ class CohereTranscriber:
         try:
             import torch
             import transformers  # noqa: F401
-        except ImportError as error:
+        except (ImportError, OSError) as error:  # OSError when Windows or an antivirus blocks one of its files
             raise VoxaError(NO_LIBRARIES) from error
         if not torch.cuda.is_available():
             raise VoxaError(NO_GPU)

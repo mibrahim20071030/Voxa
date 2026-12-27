@@ -13,12 +13,15 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from voxa.paste import PasteResult, paste
-from voxa.text import clean, project_files
-from voxa.types import Mode, ModelError, Phase, Settings, State, Target, VoxaError
+from voxa.text import ProjectFiles, clean, find_snippet
+from voxa.types import Mode, Phase, Settings, State, Target, VoxaError
 
 log = logging.getLogger(__name__)
 
 GENERAL_PROBLEM = "Something went wrong. Please try again."
+NOT_PASTED = "Voxa could not paste your text, but it is saved in the history."
+MICROPHONE_LOST = "The microphone stopped working. Check that it is connected, then try again."
+PARTLY_HEARD = "The microphone stopped working, so only the words before that were {result}."
 
 
 class _Cancelled(Exception):
@@ -36,6 +39,7 @@ class _Job:
     started: float = 0.0
     seconds: float = 0.0
     transcribing: bool = False
+    microphone_lost: bool = False
     transcribed: threading.Event = field(default_factory=threading.Event)
 
 
@@ -64,6 +68,9 @@ class Controller:
         self._paste_lock = threading.RLock()  # a cancelled paste puts the clipboard back before the next one starts
         self._job: _Job | None = None         # the current job; a job that is not here has been cancelled
         self._cancelled: _Job | None = None   # cancelled while its speech was being transcribed
+        self._files = ProjectFiles()
+        self._known = {"settings": Settings(), "words": [], "snippets": []}  # as last read
+        recorder.on_lost = self._microphone_lost
 
     # From the shortcuts and the window
 
@@ -87,6 +94,21 @@ class Controller:
             if self.state.phase != Phase.IDLE:
                 self._show(State(Phase.IDLE))
 
+    # The microphone, when setup shows how loud it is
+
+    def lend_microphone(self, on_level: Callable[[float], None]) -> None:
+        """A recording under way is finished first, so its words are not lost."""
+        if self.state.phase == Phase.RECORDING:
+            self.handle("dictate")
+        with self._lock:
+            if self.state.phase != Phase.RECORDING:
+                self.recorder.start(lambda audio: None, on_level)
+
+    def take_back_microphone(self) -> None:
+        with self._lock:
+            if self.state.phase != Phase.RECORDING:
+                self.recorder.stop()
+
     # Recording
 
     def _start(self, action: str) -> None:
@@ -104,11 +126,12 @@ class Controller:
             self._show(self._failed(mode, error))
         else:
             self._show(State(Phase.RECORDING, mode))
+            self._files.refresh(self._read("settings").project_folder)  # so the names are there when they are needed
 
     def _new_job(self, action: str) -> _Job:
         target = self.desktop.foreground()
         if action != "write":
-            return _Job(action, Mode.PROMPT if self.store.settings().prompt_mode else Mode.DICTATE, target)
+            return _Job(action, Mode.PROMPT if self._read("settings").prompt_mode else Mode.DICTATE, target)
         selected = self.desktop.selection(target) or ""
         return _Job(action, Mode.EDIT if selected.strip() else Mode.WRITE, target, selected)
 
@@ -146,6 +169,16 @@ class Controller:
             return None
         return job if self._job is job else None
 
+    def _microphone_lost(self) -> None:
+        """No more sound arrives, so turn what was heard into text. Comes from a thread of the recorder."""
+        with self._lock:
+            if self.state.phase != Phase.RECORDING:
+                return
+            self._job.microphone_lost = True
+            job = self._stop()
+        if job:
+            self._hand_over(job)
+
     def _drop_recording(self) -> None:
         for step in (self.recorder.stop, self.live.cancel):
             try:
@@ -171,19 +204,37 @@ class Controller:
 
     def _turn_into_text(self, job: _Job) -> State:
         transcript = self._transcribe(job)
+        nothing = State(Phase.FAILED, job.mode, MICROPHONE_LOST) if job.microphone_lost else State(Phase.IDLE)
         if not transcript.strip():
-            return State(Phase.IDLE)
-        settings = self.store.settings()
-        files = project_files(settings.project_folder)
-        words = clean(transcript, exact=settings.exact_words, words=self.store.words(),
-                      snippets=self.store.snippets(), files=files)
+            return nothing
+        settings, snippets = self._read("settings"), self._read("snippets")
+        files = self._files.names(settings.project_folder)
+        words = clean(transcript, exact=settings.exact_words, words=self._read("words"), snippets=snippets, files=files)
         if not words.strip():
-            return State(Phase.IDLE)
+            return nothing
         self._check(job)
-        text = self._compose(job, words, files)
-        result = self._paste(job, text, settings)
+        as_saved = job.mode == Mode.PROMPT and find_snippet(transcript, snippets) is not None
+        text = words if as_saved else self._compose(job, words, files)
+        try:
+            result = self._paste(job, text, settings)
+        except _Cancelled:
+            raise
+        except Exception as error:
+            log.error("Pasting failed: %s", type(error).__name__)
+            self._save(job, text, "not pasted")
+            raise VoxaError(NOT_PASTED) from error
         self._save(job, text, result)
+        if job.microphone_lost:
+            return State(Phase.FAILED, job.mode, PARTLY_HEARD.format(result=result))
         return State(Phase.IDLE) if result == PasteResult.PASTED else State(Phase.COPIED, job.mode)
+
+    def _read(self, name: str):
+        """Settings, words or snippets. As last known when the data file is busy, because the user's words come first."""
+        try:
+            self._known[name] = getattr(self.store, name)()
+        except VoxaError as error:
+            log.warning("Reading the %s failed: %s", name, type(error).__name__)
+        return self._known[name]
 
     def _transcribe(self, job: _Job) -> str:
         with self._lock:
@@ -205,7 +256,7 @@ class Controller:
         if job.mode == Mode.PROMPT:
             try:
                 return self.writer.prompt(words, files)
-            except ModelError:
+            except VoxaError:
                 return words  # the plain words are still useful
         return words
 
@@ -218,7 +269,7 @@ class Controller:
         with self._paste_lock:
             return paste(text, job.target, desktop, clipboard, press_enter=settings.press_enter, wait=self._wait)
 
-    def _save(self, job: _Job, text: str, result: PasteResult) -> None:
+    def _save(self, job: _Job, text: str, result: str) -> None:
         used = "used_write" if job.action == "write" else "used_dictate"
         with self._lock:  # so a cancel comes either before saving or after it
             self._check(job)
@@ -244,7 +295,10 @@ class Controller:
 
     def _show(self, state: State) -> None:
         self.state = state
-        self._on_state(state)
+        try:
+            self._on_state(state)
+        except Exception as error:  # noqa: BLE001 - a problem with showing it must not leave the microphone on
+            log.error("Showing the state failed: %s", type(error).__name__)
 
     def _failed(self, mode: Mode, error: Exception) -> State:
         if isinstance(error, VoxaError):

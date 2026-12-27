@@ -1,11 +1,12 @@
 """Clean text: the odd cases the acceptance tests do not cover."""
 import os
+import threading
 import time
 
 import pytest
 
 from voxa import text as text_module
-from voxa.text import apply_dictionary, clean, fix_file_names, project_files, remove_fillers
+from voxa.text import ProjectFiles, apply_dictionary, clean, fix_file_names, project_files, remove_fillers
 from voxa.types import Snippet
 
 WORDS = ["PySide6", "FastAPI", "Claude Code", "DeepSeek", "GitHub", "Redis", "Gemini Pro", "Gemini"]
@@ -106,3 +107,18 @@ def test_strange_dictations_do_not_hang(text):
     start = time.perf_counter()
     clean(text, exact=False, words=WORDS, snippets=[], files=["dash.py", "two_dash.py"])
     assert time.perf_counter() - start < 2
+
+
+def test_a_slow_project_folder_does_not_hold_up_a_paste():
+    release = threading.Event()
+
+    def scan(folder):
+        release.wait(5)
+        return ["app.py"]
+
+    files = ProjectFiles(scan)
+    files.refresh("Z:/slow")
+    assert files.names("Z:/slow", wait_s=0) == []
+    release.set()
+    assert files.names("Z:/slow", wait_s=5) == ["app.py"]
+    assert files.names("") == []
