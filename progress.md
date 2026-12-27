@@ -97,12 +97,11 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - [x] Write the acceptance tests for all 7 layers.
 - [x] The human approves `docs/contract.md` and the acceptance tests.
 - [x] Build the layers and join them on `integration`.
-- [ ] Build the installer and try it.
+- [x] Build the installer and try it.
 - [ ] The human tries the app.
 
 ## What is left
 
-- Build the installer (`requirements-build.txt` has the commands) and try installing, updating and uninstalling.
 - The human tries the app by hand.
 - Walkthroughs, then `/ship`.
 
@@ -122,6 +121,7 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - Tried the local writing model (Qwen3.5-4B) with 17 requests, using `benchmarks/compare_writing.py`: ready in 2.6 to 4.4 s, answers in 0.2 to 1.3 s, 3.1 GB of graphics memory.
 - All checks pass, including every approved acceptance test.
 - Filled the `verify` skill, and added `benchmarks/whole_app.py`, which runs recordings through the whole app.
+- Built `Voxa.exe` (4.3 GB) and the installer (1.92 GB, 3.5 minutes to pack). Tried on this laptop: install (103 s), update while Voxa runs, uninstall (history, settings and models stayed), and install again. The installed app loads both models (10 to 21 s, 4.3 GB of graphics memory), a second start opens the first one's window, and it closes when the installer asks.
 - CI now runs on Windows, because the app is Windows only.
 
 **Decisions**
@@ -148,7 +148,8 @@ One subsection per layer, added when that layer is planned in plan mode and appr
 - 24 seconds of speech without a pause (clip l02) took 0.83 s, close to the limit, because Voxa only splits at pauses.
 - The local writing model is small and will still get some requests wrong. The prompt and write tests are read by a person, and only 17 requests were tried.
 - Google says it may use text sent on Gemini's free plan to improve its products. Decide whether the Models page should say so.
-- The installer will be about 2 GB, mostly PyTorch. GitHub releases allow just under 2 GB per file. The smaller speech library (onnx-asr 0.14) would shrink it a lot once it is on PyPI.
+- The installer is 1.92 GB, mostly PyTorch. As far as we know, GitHub releases allow just under 2.15 GB (2 GiB) per file, so it fits with little room. The smaller speech library (onnx-asr 0.14) would shrink it a lot once it is on PyPI.
+- Answering Yes to the uninstaller's question (delete everything) and the first download on a new computer have not been tried for real.
 - The app is not signed, so Windows shows "Windows protected your PC" when someone else installs it.
 - If the speech model's file has the right size but is damaged, Voxa cannot download it again by itself.
 - There is no way yet to remove a saved API key or clear the project folder in the app.
