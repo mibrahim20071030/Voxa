@@ -8,7 +8,6 @@ import http.client
 import logging
 import os
 import shutil
-import ssl
 import time
 import urllib.error
 import urllib.request
@@ -21,6 +20,7 @@ from urllib.parse import urlsplit
 
 from voxa.speech import MODEL_NAME
 from voxa.types import VoxaError
+from voxa.writing.base import certificates
 from voxa.writing.server import MODEL_FILE, PROGRAM_FILE
 
 log = logging.getLogger(__name__)
@@ -192,7 +192,7 @@ def fetch_https(url: str, start: int) -> Iterator[bytes]:
     if urlsplit(url).scheme != "https":
         raise VoxaError(BAD_FILE)
     headers = {"User-Agent": "Voxa"} | ({"Range": f"bytes={start}-"} if start else {})
-    opener = urllib.request.build_opener(_OnlyHttps, urllib.request.HTTPSHandler(context=_certificates()))
+    opener = urllib.request.build_opener(_OnlyHttps, urllib.request.HTTPSHandler(context=certificates()))
     with opener.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT_S) as answer:
         yield from read_from(answer, start)
 
@@ -206,16 +206,6 @@ def read_from(answer, start: int) -> Iterator[bytes]:
         rest, skip = chunk[skip:], max(0, skip - len(chunk))
         if rest:
             yield rest
-
-
-def _certificates() -> ssl.SSLContext:
-    """Windows fetches many of its certificates only when they are first needed, and Python alone does not ask for them,
-    so on a new computer it may trust too few. `truststore`, which comes with the speech libraries, lets Windows decide."""
-    try:
-        import truststore
-    except ImportError:
-        return ssl.create_default_context()
-    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
 
 # Unpacking llama.cpp

@@ -1,0 +1,5 @@
+# Makes Voxa.exe, on top of requirements.txt and requirements-speech.txt. The installer itself needs Inno Setup 7.1.1.
+#   python -m PyInstaller --noconfirm --clean packaging/voxa.spec
+#   ISCC.exe packaging\voxa.iss
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

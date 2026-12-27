@@ -1,6 +1,7 @@
 """What the writing models share: one safe way to send a request, and plain words for each failure."""
 import http.client
 import json
+import ssl
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -43,7 +44,15 @@ def opener_for(url: str) -> urllib.request.OpenerDirector:
         return urllib.request.build_opener(_RefuseRedirects, urllib.request.ProxyHandler({}))
     if parts.scheme != "https":
         raise ModelError("Voxa only sends text over a secure connection, so nothing was sent.")
-    return urllib.request.build_opener(_RefuseRedirects)  # checks certificates by default
+    return urllib.request.build_opener(_RefuseRedirects, urllib.request.HTTPSHandler(context=certificates()))
+
+
+def certificates() -> ssl.SSLContext:
+    """Windows fetches many of its certificates only when they are first needed, and Python alone does not ask for them,
+    so on a new computer it may trust too few. `truststore` lets Windows decide."""
+    import truststore
+
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
 
 def post_json(url: str, headers: dict[str, str], body: dict, timeout: float) -> dict:
